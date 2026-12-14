@@ -36,6 +36,49 @@ const NET_STATE_INTERVAL = 0.05; // 20 Hz
 const BOT_CALLSIGNS = ['VIPER', 'REAPER', 'FROST', 'BLAZE', 'SPECTRE', 'KOBRA', 'HAWK', 'NOVA'];
 const BOT_COLORS = ['#ef4444', '#f97316', '#a855f7', '#ec4899', '#eab308', '#14b8a6', '#f43f5e', '#84cc16'];
 
+// Tiered squad AI: 1 Elite Ace, majority Medium/Standard, 1 Rookie (low headshot rates!)
+const BOT_PROFILES = {
+  elite: {
+    scanMin: 0.15, scanSpan: 0.08,
+    reactMin: 0.22, reactSpan: 0.10, hurtReact: 0.12,
+    fireMin: 0.125, fireSpan: 0.035,
+    burstMin: 4, burstSpan: 3, pauseMin: 0.28, pauseSpan: 0.22,
+    hitBase: 0.56, hitDrop: 0.010, hitMin: 0.22, hitMax: 0.54, movePenalty: 0.12,
+    critChance: 0.08, critDmg: 42, bodyMin: 21, bodySpan: 6, botHsChance: 0.10,
+    missXZ: 1.1, missY: 0.75,
+    combatSpeed: 6.2, roamSpeed: 7.0, huntSpeed: 7.4, huntDur: 2.4,
+    yawCombat: 13, yawRoam: 9,
+    strafeMin: 0.45, strafeSpan: 0.55, jumpChance: 0.14,
+    pushDist: 14, backDist: 5.0,
+  },
+  medium: {
+    scanMin: 0.22, scanSpan: 0.12,
+    reactMin: 0.36, reactSpan: 0.18, hurtReact: 0.18,
+    fireMin: 0.17, fireSpan: 0.07,
+    burstMin: 3, burstSpan: 3, pauseMin: 0.40, pauseSpan: 0.30,
+    hitBase: 0.42, hitDrop: 0.009, hitMin: 0.14, hitMax: 0.40, movePenalty: 0.10,
+    critChance: 0.04, critDmg: 36, bodyMin: 17, bodySpan: 6, botHsChance: 0.06,
+    missXZ: 1.4, missY: 0.9,
+    combatSpeed: 5.3, roamSpeed: 6.1, huntSpeed: 0, huntDur: 0,
+    yawCombat: 9.5, yawRoam: 7,
+    strafeMin: 0.70, strafeSpan: 0.85, jumpChance: 0,
+    pushDist: 15, backDist: 6.5,
+  },
+  rookie: {
+    scanMin: 0.32, scanSpan: 0.16,
+    reactMin: 0.55, reactSpan: 0.25, hurtReact: 0.30,
+    fireMin: 0.22, fireSpan: 0.09,
+    burstMin: 2, burstSpan: 3, pauseMin: 0.55, pauseSpan: 0.35,
+    hitBase: 0.28, hitDrop: 0.008, hitMin: 0.08, hitMax: 0.26, movePenalty: 0.08,
+    critChance: 0.01, critDmg: 30, bodyMin: 12, bodySpan: 5, botHsChance: 0.02,
+    missXZ: 1.8, missY: 1.1,
+    combatSpeed: 4.4, roamSpeed: 5.2, huntSpeed: 0, huntDur: 0,
+    yawCombat: 6.5, yawRoam: 5.5,
+    strafeMin: 0.95, strafeSpan: 1.0, jumpChance: 0,
+    pushDist: 16, backDist: 7.0,
+  },
+};
+
 // ============================================================================
 // DOM REFERENCES
 // ============================================================================
@@ -1339,6 +1382,8 @@ function spawnBots(count) {
     const id = `bot-${i}`;
     const name = BOT_CALLSIGNS[i % BOT_CALLSIGNS.length];
     const color = BOT_COLORS[i % BOT_COLORS.length];
+    const tier = i === 0 ? 'elite' : n >= 3 && i === n - 1 ? 'rookie' : 'medium';
+    const profile = BOT_PROFILES[tier];
     const avatar = createAvatarMesh(color, name, 'bot', id);
     entityGroup.add(avatar.root);
 
@@ -1346,6 +1391,8 @@ function spawnBots(count) {
       id,
       name,
       color,
+      tier,
+      profile,
       isBot: true,
       pos: new THREE.Vector3(),
       vel: new THREE.Vector3(),
@@ -1364,14 +1411,14 @@ function spawnBots(count) {
       lastSeenPos: new THREE.Vector3(),
       huntTimer: 0,
       jumpCooldown: 1.5 + Math.random() * 2.0,
-      scanTimer: Math.random() * 0.14,
-      reactionTimer: 0.20,
-      fireCooldown: 0.12,
-      burstLeft: 6,
+      scanTimer: Math.random() * profile.scanMin,
+      reactionTimer: profile.reactMin,
+      fireCooldown: profile.fireMin,
+      burstLeft: profile.burstMin + 1,
       burstPause: 0,
       strafeDir: Math.random() < 0.5 ? -1 : 1,
-      strafeTimer: 0.4 + Math.random() * 0.4,
-      stuckCheckTimer: 0.55,
+      strafeTimer: profile.strafeMin + Math.random() * profile.strafeSpan,
+      stuckCheckTimer: 0.75,
       lastCheckPos: new THREE.Vector3(),
 
       avatar,
@@ -1395,7 +1442,7 @@ function respawnBot(bot) {
   bot.jumpCooldown = 1.2 + Math.random() * 1.6;
   bot.waypoint = pickBotWaypoint(bot);
   bot.lastCheckPos.copy(bot.pos);
-  bot.stuckCheckTimer = 0.55;
+  bot.stuckCheckTimer = 0.75;
   bot.avatar.root.position.copy(bot.pos);
   bot.avatar.root.rotation.y = bot.yaw;
   bot.avatar.setHp(100);
@@ -1434,16 +1481,19 @@ function damageBot(bot, dmg, isHeadshot, killerEntity, isKnife = false) {
   bot.avatar.setHp(bot.hp);
   bot.avatar.flashHit(isHeadshot || isKnife);
 
-  // Alert bot to attacker immediately and trigger evasive juke if still alive
+  // Alert bot to attacker based on its skill profile if still alive
   if (bot.hp > 0 && killerEntity && killerEntity.alive) {
+    const p = bot.profile || BOT_PROFILES.medium;
     bot.target = killerEntity;
-    bot.reactionTimer = Math.min(bot.reactionTimer, 0.09);
-    if (killerEntity.pos) {
+    bot.reactionTimer = Math.min(bot.reactionTimer, p.hurtReact);
+    if (p.huntDur > 0 && killerEntity.pos) {
       bot.lastSeenPos.copy(killerEntity.pos);
-      bot.huntTimer = 3.2;
+      bot.huntTimer = p.huntDur;
     }
-    bot.strafeDir *= -1;
-    bot.strafeTimer = 0.35 + Math.random() * 0.35;
+    if (bot.tier === 'elite') {
+      bot.strafeDir *= -1;
+      bot.strafeTimer = p.strafeMin + Math.random() * p.strafeSpan;
+    }
     return;
   }
 
@@ -1521,13 +1571,14 @@ function updateBots(dt) {
       continue;
     }
 
+    const p = b.profile || BOT_PROFILES.medium;
     b.jumpCooldown = Math.max(0, b.jumpCooldown - dt);
     if (b.huntTimer > 0) b.huntTimer = Math.max(0, b.huntTimer - dt);
 
     // Periodically scan for nearest visible enemy (player, remote humans, or other bots!)
     b.scanTimer -= dt;
     if (b.scanTimer <= 0) {
-      b.scanTimer = 0.12 + Math.random() * 0.06;
+      b.scanTimer = p.scanMin + Math.random() * p.scanSpan;
       let bestTarget = null;
       let bestDistSq = 42 * 42;
 
@@ -1555,7 +1606,7 @@ function updateBots(dt) {
 
       if (bestTarget !== b.target) {
         b.target = bestTarget;
-        if (bestTarget) b.reactionTimer = 0.18 + Math.random() * 0.10;
+        if (bestTarget) b.reactionTimer = p.reactMin + Math.random() * p.reactSpan;
       }
     }
 
@@ -1566,27 +1617,28 @@ function updateBots(dt) {
 
     let moveX = 0;
     let moveZ = 0;
-    let moveSpeed = 7.2;
+    let moveSpeed = p.roamSpeed;
 
     if (b.target) {
-      // Combat behavior: track target rapidly, juke-strafe, push corners & occasionally jump
-      b.lastSeenPos.copy(b.target.pos);
-      b.huntTimer = 3.2;
+      if (p.huntDur > 0) {
+        b.lastSeenPos.copy(b.target.pos);
+        b.huntTimer = p.huntDur;
+      }
 
       const dx = b.target.pos.x - b.pos.x;
       const dz = b.target.pos.z - b.pos.z;
       const dist = Math.hypot(dx, dz) || 0.001;
       const desiredYaw = Math.atan2(-dx, -dz);
-      b.yaw = lerpAngle(b.yaw, desiredYaw, Math.min(1, dt * 15));
+      b.yaw = lerpAngle(b.yaw, desiredYaw, Math.min(1, dt * p.yawCombat));
 
       b.strafeTimer -= dt;
       if (b.strafeTimer <= 0) {
         b.strafeDir *= -1;
-        b.strafeTimer = 0.32 + Math.random() * 0.44;
-        if (b.grounded && b.jumpCooldown <= 0 && dist < 18 && Math.random() < 0.22) {
+        b.strafeTimer = p.strafeMin + Math.random() * p.strafeSpan;
+        if (p.jumpChance > 0 && b.grounded && b.jumpCooldown <= 0 && dist < 18 && Math.random() < p.jumpChance) {
           b.vel.y = JUMP_VEL * 0.92;
           b.grounded = false;
-          b.jumpCooldown = 2.4 + Math.random() * 1.8;
+          b.jumpCooldown = 2.6 + Math.random() * 1.8;
         }
       }
 
@@ -1596,14 +1648,14 @@ function updateBots(dt) {
       const rightZ = fwdX;
 
       let approach = 0;
-      if (dist > 13) approach = 0.78;
-      else if (dist < 4.5) approach = -0.45;
+      if (dist > p.pushDist) approach = 0.75;
+      else if (dist < p.backDist) approach = -0.50;
 
-      moveX = fwdX * approach + rightX * b.strafeDir * 0.85;
-      moveZ = fwdZ * approach + rightZ * b.strafeDir * 0.85;
-      moveSpeed = 6.8;
+      moveX = fwdX * approach + rightX * b.strafeDir * 0.82;
+      moveZ = fwdZ * approach + rightZ * b.strafeDir * 0.82;
+      moveSpeed = p.combatSpeed;
 
-      // Competitive burst cadence (~500 RPM, still gives humans with 750 RPM AR an edge)
+      // Profile-scaled burst cadence
       if (b.reactionTimer > 0) {
         b.reactionTimer -= dt;
       } else if (b.burstPause > 0) {
@@ -1614,14 +1666,14 @@ function updateBots(dt) {
           botFireAtTarget(b, b.target, dist);
           b.burstLeft--;
           if (b.burstLeft <= 0) {
-            b.burstLeft = 5 + Math.floor(Math.random() * 4);
-            b.burstPause = 0.20 + Math.random() * 0.18;
+            b.burstLeft = p.burstMin + Math.floor(Math.random() * p.burstSpan);
+            b.burstPause = p.pauseMin + Math.random() * p.pauseSpan;
           }
-          b.fireCooldown = 0.105 + Math.random() * 0.03;
+          b.fireCooldown = p.fireMin + Math.random() * p.fireSpan;
         }
       }
-    } else if (b.huntTimer > 0) {
-      // Corner-push pursuit toward target's last seen coordinate
+    } else if (b.huntTimer > 0 && p.huntSpeed > 0) {
+      // Elite corner pursuit toward target's last seen position
       const dx = b.lastSeenPos.x - b.pos.x;
       const dz = b.lastSeenPos.z - b.pos.z;
       const dist = Math.hypot(dx, dz);
@@ -1631,11 +1683,11 @@ function updateBots(dt) {
         moveX = dx / dist;
         moveZ = dz / dist;
         const desiredYaw = Math.atan2(-moveX, -moveZ);
-        b.yaw = lerpAngle(b.yaw, desiredYaw, Math.min(1, dt * 11));
-        moveSpeed = 8.2;
+        b.yaw = lerpAngle(b.yaw, desiredYaw, Math.min(1, dt * p.yawRoam));
+        moveSpeed = p.huntSpeed;
       }
     } else {
-      // Aggressive roaming across mall, ramps & mezzanines
+      // Standard roaming across mall, ramps & mezzanines
       if (!b.waypoint) b.waypoint = pickBotWaypoint(b);
       const dx = b.waypoint.x - b.pos.x;
       const dz = b.waypoint.z - b.pos.z;
@@ -1646,8 +1698,8 @@ function updateBots(dt) {
         moveX = dx / dist;
         moveZ = dz / dist;
         const desiredYaw = Math.atan2(-moveX, -moveZ);
-        b.yaw = lerpAngle(b.yaw, desiredYaw, Math.min(1, dt * 10));
-        moveSpeed = 7.6;
+        b.yaw = lerpAngle(b.yaw, desiredYaw, Math.min(1, dt * p.yawRoam));
+        moveSpeed = p.roamSpeed;
       }
     }
 
@@ -1684,7 +1736,7 @@ function updateBots(dt) {
     // Anti-stuck check
     b.stuckCheckTimer -= dt;
     if (b.stuckCheckTimer <= 0) {
-      b.stuckCheckTimer = 0.55;
+      b.stuckCheckTimer = 0.75;
       if (b.pos.distanceToSquared(b.lastCheckPos) < 0.25 && !b.target) {
         b.waypoint = pickBotWaypoint(b);
         b.huntTimer = 0;
@@ -1708,22 +1760,23 @@ function botFireAtTarget(bot, target, dist) {
     return;
   }
 
+  const p = bot.profile || BOT_PROFILES.medium;
   const muzzle = bot.avatar.getMuzzleWorldPos(new THREE.Vector3());
   const aimPoint = new THREE.Vector3(target.pos.x, target.pos.y + 1.25, target.pos.z);
 
-  // Competitive accuracy with fair movement-evasion penalty
-  let hitChance = clamp(0.65 - dist * 0.011, 0.25, 0.63);
+  // Profile-scaled hit probability with fair movement-evasion penalty
+  let hitChance = clamp(p.hitBase - dist * p.hitDrop, p.hitMin, p.hitMax);
   if (target === player && (!player.grounded || Math.hypot(player.vel.x, player.vel.z) > 8.5)) {
-    hitChance -= 0.11;
+    hitChance -= p.movePenalty;
   }
-  hitChance = clamp(hitChance, 0.16, 0.63);
+  hitChance = clamp(hitChance, Math.max(0.06, p.hitMin - 0.06), p.hitMax);
   const didHit = Math.random() < hitChance;
 
   if (!didHit) {
-    // Tight near-miss tracer
-    aimPoint.x += (Math.random() - 0.5) * 0.95;
-    aimPoint.y += (Math.random() - 0.5) * 0.65;
-    aimPoint.z += (Math.random() - 0.5) * 0.95;
+    // Near-miss tracer scatter scaled by bot skill
+    aimPoint.x += (Math.random() - 0.5) * p.missXZ;
+    aimPoint.y += (Math.random() - 0.5) * p.missY;
+    aimPoint.z += (Math.random() - 0.5) * p.missXZ;
   }
 
   spawnTracer(muzzle, aimPoint, false, true);
@@ -1748,8 +1801,8 @@ function botFireAtTarget(bot, target, dist) {
 
   if (!didHit) return;
 
-  const isCrit = Math.random() < 0.20;
-  const dmg = isCrit ? 50 : 24 + Math.floor(Math.random() * 6);
+  const isCrit = Math.random() < p.critChance;
+  const dmg = isCrit ? p.critDmg : p.bodyMin + Math.floor(Math.random() * p.bodySpan);
 
   if (target === player) {
     player.hp = Math.max(0, player.hp - dmg);
@@ -1789,7 +1842,7 @@ function botFireAtTarget(bot, target, dist) {
     });
   } else {
     // Bot vs Bot!
-    const isHs = Math.random() < 0.26;
+    const isHs = Math.random() < p.botHsChance;
     const botDmg = isHs ? DMG_HEAD : DMG_BODY;
     spawnSparks(aimPoint, null, true, isHs);
     damageBot(target, botDmg, isHs, bot);
