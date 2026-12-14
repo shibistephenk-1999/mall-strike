@@ -6,15 +6,11 @@ import { createWeaponSystem } from './weapon.js';
 // CONSTANTS & GAME TUNING
 // ============================================================================
 const EYE_HEIGHT = 1.62;
-const CROUCH_EYE_HEIGHT = 1.02;
 const PLAYER_RADIUS = 0.42;
 const PLAYER_HEIGHT = 1.75;
-const CROUCH_HEIGHT = 1.15;
-const WALK_SPEED = 8.8;
+const WALK_SPEED = 7.8;
 const SPRINT_SPEED = 11.2;
 const ADS_SPEED = 5.2;
-const CROUCH_SPEED = 4.2;
-const CROUCH_ADS_SPEED = 3.2;
 const JUMP_VEL = 7.4;
 const GRAVITY = -20.0;
 
@@ -48,6 +44,7 @@ const $ = (id) => document.getElementById(id);
 const DOM = {
   canvas: $('game-canvas'),
   screenMenu: $('screen-menu'),
+  screenLobby: $('screen-lobby'),
   screenGameOver: $('screen-gameover'),
   hud: $('hud'),
 
@@ -57,6 +54,8 @@ const DOM = {
   sensVal: $('sens-val'),
   inpBots: $('inp-bots'),
   botsVal: $('bots-val'),
+  inpMpBots: $('inp-mp-bots'),
+  mpBotsVal: $('mp-bots-val'),
   btnPlayFfa: $('btn-play-ffa'),
   btnPlayTrain: $('btn-play-train'),
   inpRoomCode: $('inp-room-code'),
@@ -64,6 +63,20 @@ const DOM = {
   btnCreateRoom: $('btn-create-room'),
   btnJoinRoom: $('btn-join-room'),
   menuStatus: $('menu-status'),
+
+  lobbyCode: $('lobby-code'),
+  lobbyCount: $('lobby-count'),
+  btnLobbyCopy: $('btn-lobby-copy'),
+  lobbyPlayers: $('lobby-players'),
+  lobbyHostControls: $('lobby-host-controls'),
+  lobbyBots: $('lobby-bots'),
+  lobbyBotsVal: $('lobby-bots-val'),
+  lobbyKills: $('lobby-kills'),
+  lobbyGuestSummary: $('lobby-guest-summary'),
+  lobbyStatus: $('lobby-status'),
+  btnLobbyReady: $('btn-lobby-ready'),
+  btnLobbyStart: $('btn-lobby-start'),
+  btnLobbyLeave: $('btn-lobby-leave'),
 
   hudModeBadge: $('hud-mode-badge'),
   hudRoomBadge: $('hud-room-badge'),
@@ -408,21 +421,6 @@ function resolveCollisions(pos, radius, height) {
   }
 }
 
-function canStandUp(pos) {
-  if (!currentMap) return true;
-  const cols = currentMap.colliders;
-  for (let i = 0; i < cols.length; i++) {
-    const b = cols[i];
-    if (b.maxY <= pos.y + CROUCH_HEIGHT + 0.05 || b.minY >= pos.y + PLAYER_HEIGHT) continue;
-    const cx = clamp(pos.x, b.minX, b.maxX);
-    const cz = clamp(pos.z, b.minZ, b.maxZ);
-    const dx = pos.x - cx;
-    const dz = pos.z - cz;
-    if (dx * dx + dz * dz < PLAYER_RADIUS * PLAYER_RADIUS) return false;
-  }
-  return true;
-}
-
 function loadMap(mapType) {
   if (currentMap && currentMap.group) {
     scene.remove(currentMap.group);
@@ -648,7 +646,6 @@ function createAvatarMesh(colorHex, name, entityType, entityId) {
   let lastDrawnHp = -1;
   let lastDrawnName = '';
   let flashTimer = 0;
-  let crouchVisual = 0;
   let stridePhase = Math.random() * Math.PI * 2;
 
   function drawPlate(hp, displayName) {
@@ -706,7 +703,7 @@ function createAvatarMesh(colorHex, name, entityType, entityId) {
         m.emissiveIntensity = isHeadshot ? 0.9 : 0.45;
       }
     },
-    animate(dt, speed, alive, deathTime, crouched = false) {
+    animate(dt, speed, alive, deathTime) {
       if (flashTimer > 0) {
         flashTimer -= dt;
         if (flashTimer <= 0) {
@@ -726,10 +723,8 @@ function createAvatarMesh(colorHex, name, entityType, entityId) {
         return;
       }
 
-      crouchVisual = lerp(crouchVisual, crouched ? 1 : 0, Math.min(1, dt * 14));
-      bodyRoot.scale.y = lerp(1.0, 0.66, crouchVisual);
-      plateSprite.position.y = lerp(2.06, 1.48, crouchVisual);
-
+      bodyRoot.scale.y = 1.0;
+      plateSprite.position.y = 2.06;
       plateSprite.visible = true;
       bodyRoot.rotation.x = 0;
       bodyRoot.position.y = 0;
@@ -914,7 +909,7 @@ function updateFx(dt) {
 // ============================================================================
 // GAME STATE
 // ============================================================================
-let gameMode = 'menu'; // 'menu' | 'ffa' | 'training' | 'mp'
+let gameMode = 'menu'; // 'menu' | 'lobby' | 'ffa' | 'training' | 'mp'
 let matchEnded = false;
 let pointerLocked = false;
 let killLimit = 20;
@@ -932,8 +927,6 @@ const player = {
   yaw: 0,
   pitch: 0,
   grounded: true,
-  crouching: false,
-  crouchBlend: 0,
   hp: 100,
   alive: true,
   respawnTimer: 0,
@@ -970,16 +963,23 @@ let resetButtonFlash = 0;
 const trainingStats = { hits: 0, headshots: 0, streak: 0 };
 const trainingDummies = [];
 
-// Offline FFA AI Bots
+// Offline & Host-Synced AI Bots
 const bots = [];
 
 // Multiplayer State
 let ws = null;
 let myNetId = null;
+let mpHostId = null;
+let mpBotCount = 4;
+let mpRoomState = 'lobby';
 let currentRoomCode = '';
 let mpRoster = [];
 let netStateAccum = 0;
 const remotePlayers = new Map(); // id -> { id, name, color, pos, targetPos, yaw, targetYaw, pitch, hp, alive, deathTime, avatar }
+const remoteBots = new Map(); // botId -> { id, name, color, pos, targetPos, yaw, targetYaw, hp, alive, deathTime, kills, deaths, initialized, avatar }
+
+const isLobbyHost = () => Boolean(myNetId && myNetId === mpHostId);
+const isMpHost = () => gameMode === 'mp' && isLobbyHost();
 
 // ============================================================================
 // HUD & FEEDBACK HELPERS
@@ -1066,6 +1066,16 @@ function buildLeaderboardRows() {
         isMe: p.id === myNetId,
       });
     }
+    const aiList = isMpHost() ? bots : Array.from(remoteBots.values());
+    for (const b of aiList) {
+      list.push({
+        name: `${b.name} [BOT]`,
+        color: b.color || '#ef4444',
+        kills: b.kills || 0,
+        deaths: b.deaths || 0,
+        isMe: false,
+      });
+    }
   } else {
     list.push({
       name: player.name,
@@ -1118,7 +1128,7 @@ function pickSafestSpawn(excludeEntity = null) {
   if (spawns.length === 1) return spawns[0];
 
   const threatPositions = [];
-  if (excludeEntity !== player && player.alive && gameMode !== 'menu') {
+  if (excludeEntity !== player && player.alive && gameMode !== 'menu' && gameMode !== 'lobby') {
     threatPositions.push(player.pos);
   }
   for (const b of bots) {
@@ -1126,6 +1136,9 @@ function pickSafestSpawn(excludeEntity = null) {
   }
   for (const rp of remotePlayers.values()) {
     if (rp !== excludeEntity && rp.alive) threatPositions.push(rp.pos);
+  }
+  for (const rb of remoteBots.values()) {
+    if (rb !== excludeEntity && rb.alive && rb.initialized) threatPositions.push(rb.pos);
   }
 
   if (!threatPositions.length) {
@@ -1161,8 +1174,6 @@ function spawnLocalPlayer(firstSpawn = false) {
   player.pos.set(sp.x, sp.y, sp.z);
   player.vel.set(0, 0, 0);
   player.grounded = true;
-  player.crouching = false;
-  player.crouchBlend = 0;
   player.hp = 100;
   player.alive = true;
   player.respawnTimer = 0;
@@ -1197,7 +1208,6 @@ function killLocalPlayer(killerName, isHeadshot) {
   if (!player.alive || matchEnded) return;
   player.alive = false;
   player.hp = 0;
-  player.crouching = false;
   player.knifeExec = null;
   player.nearKnifeTarget = null;
   player.respawnTimer = RESPAWN_TIME;
@@ -1324,7 +1334,7 @@ function clearBots() {
 
 function spawnBots(count) {
   clearBots();
-  const n = clamp(count, 1, 8);
+  const n = clamp(Math.floor(Number(count) || 0), 0, 8);
   for (let i = 0; i < n; i++) {
     const id = `bot-${i}`;
     const name = BOT_CALLSIGNS[i % BOT_CALLSIGNS.length];
@@ -1336,6 +1346,7 @@ function spawnBots(count) {
       id,
       name,
       color,
+      isBot: true,
       pos: new THREE.Vector3(),
       vel: new THREE.Vector3(),
       yaw: 0,
@@ -1431,6 +1442,35 @@ function damageBot(bot, dmg, isHeadshot, killerEntity, isKnife = false) {
   bot.respawnTimer = RESPAWN_TIME;
   bot.deaths++;
 
+  if (gameMode === 'mp') {
+    let killerId = '';
+    let killerName = 'Operator';
+    if (killerEntity === player) {
+      killerId = myNetId || '';
+      killerName = player.name;
+    } else if (killerEntity && killerEntity.isBot) {
+      killerEntity.kills++;
+      killerId = killerEntity.id;
+      killerName = killerEntity.name;
+    } else if (killerEntity) {
+      killerId = killerEntity.id || '';
+      killerName = killerEntity.name || 'Operator';
+    }
+    wsSend({
+      type: 'botKilled',
+      botId: bot.id,
+      botName: bot.name,
+      killerId,
+      killerName,
+      headshot: !!isHeadshot,
+      knife: !!isKnife,
+    });
+    if (killerEntity && killerEntity.isBot && killerEntity.kills >= killLimit) {
+      wsSend({ type: 'botWin', winnerId: killerEntity.id, winnerName: killerEntity.name });
+    }
+    return;
+  }
+
   if (killerEntity === player) {
     player.kills++;
     updateHudScore();
@@ -1457,7 +1497,7 @@ function damageBot(bot, dmg, isHeadshot, killerEntity, isKnife = false) {
 }
 
 function updateBots(dt) {
-  if (gameMode !== 'ffa' || matchEnded) return;
+  if ((gameMode !== 'ffa' && !isMpHost()) || matchEnded) return;
 
   for (const b of bots) {
     if (!b.alive) {
@@ -1470,7 +1510,7 @@ function updateBots(dt) {
       continue;
     }
 
-    // Periodically scan for nearest visible enemy (player or other bots!)
+    // Periodically scan for nearest visible enemy (player, remote humans, or other bots!)
     b.scanTimer -= dt;
     if (b.scanTimer <= 0) {
       b.scanTimer = 0.22 + Math.random() * 0.12;
@@ -1479,6 +1519,11 @@ function updateBots(dt) {
 
       const candidates = [];
       if (player.alive) candidates.push(player);
+      if (gameMode === 'mp') {
+        for (const rp of remotePlayers.values()) {
+          if (rp.alive && rp.initialized) candidates.push(rp);
+        }
+      }
       for (const other of bots) {
         if (other !== b && other.alive) candidates.push(other);
       }
@@ -1641,6 +1686,18 @@ function botFireAtTarget(bot, target, dist) {
   }
 
   spawnTracer(muzzle, aimPoint, false, true);
+  if (gameMode === 'mp') {
+    wsSend({
+      type: 'shot',
+      ox: +muzzle.x.toFixed(2),
+      oy: +muzzle.y.toFixed(2),
+      oz: +muzzle.z.toFixed(2),
+      hx: +aimPoint.x.toFixed(2),
+      hy: +aimPoint.y.toFixed(2),
+      hz: +aimPoint.z.toFixed(2),
+      hs: false,
+    });
+  }
 
   // Play distant gunshot sound if close to player
   const distToPlayer = bot.pos.distanceTo(player.pos);
@@ -1658,14 +1715,38 @@ function botFireAtTarget(bot, target, dist) {
     triggerDamageFlash(isCrit ? 0.95 : 0.65);
     weapon.audio?.damaged?.();
     if (player.hp <= 0) {
-      player.deaths++;
-      bot.kills++;
-      pushKillfeed(bot.name, player.name, isCrit);
       killLocalPlayer(bot.name, isCrit);
-      if (bot.kills >= killLimit) {
-        endLocalMatch(bot.name);
+      if (gameMode === 'mp') {
+        wsSend({
+          type: 'killed',
+          killerId: bot.id,
+          killerName: bot.name,
+          headshot: isCrit,
+          knife: false,
+        });
+      } else {
+        player.deaths++;
+        bot.kills++;
+        pushKillfeed(bot.name, player.name, isCrit);
+        if (bot.kills >= killLimit) {
+          endLocalMatch(bot.name);
+        }
       }
     }
+  } else if (gameMode === 'mp' && !target.isBot) {
+    // Host bot shot a remote human player
+    const isCrit = Math.random() < 0.12;
+    const dmg = isCrit ? 42 : 18 + Math.floor(Math.random() * 7);
+    target.avatar?.flashHit(isCrit);
+    spawnSparks(aimPoint, null, true, isCrit);
+    wsSend({
+      type: 'botHitPlayer',
+      targetId: target.id,
+      botId: bot.id,
+      botName: bot.name,
+      damage: dmg,
+      headshot: isCrit,
+    });
   } else {
     // Bot vs Bot!
     const isHs = Math.random() < 0.22;
@@ -1701,6 +1782,9 @@ function endLocalMatch(winnerName) {
       .join('') +
     `</tbody></table>`;
 
+  if (DOM.btnPlayAgain) {
+    DOM.btnPlayAgain.textContent = gameMode === 'mp' ? 'RETURN TO LOBBY' : 'PLAY AGAIN';
+  }
   DOM.screenGameOver.classList.add('active');
 }
 
@@ -1723,6 +1807,15 @@ function findNearestKnifeTarget(maxRange = KNIFE_EXEC_RANGE) {
   } else if (gameMode === 'mp') {
     for (const rp of remotePlayers.values()) {
       if (rp.alive && rp.initialized) candidates.push({ type: 'remote', ref: rp, id: rp.id, name: rp.name, pos: rp.pos });
+    }
+    if (isMpHost()) {
+      for (const b of bots) {
+        if (b.alive) candidates.push({ type: 'bot', ref: b, id: b.id, name: b.name, pos: b.pos });
+      }
+    } else {
+      for (const rb of remoteBots.values()) {
+        if (rb.alive && rb.initialized) candidates.push({ type: 'mpbot', ref: rb, id: rb.id, name: rb.name, pos: rb.pos });
+      }
     }
   }
   let best = null;
@@ -1768,6 +1861,11 @@ function strikeKnifeTarget(target) {
     updateTrainingHud();
   } else if (target.type === 'bot') {
     damageBot(target.ref, 100, false, player, true);
+  } else if (target.type === 'mpbot') {
+    target.ref.avatar.flashHit(true);
+    wsSend({ type: 'hitBot', botId: target.id, damage: 100, headshot: false, knife: true });
+    weapon.audio?.kill?.();
+    triggerKillBanner('KNIFE TAKEDOWN +1', true);
   } else if (target.type === 'remote') {
     target.ref.avatar.flashHit(true);
     wsSend({ type: 'hit', targetId: target.id, damage: 100, headshot: false, knife: true });
@@ -1842,6 +1940,15 @@ function fireLocalWeapon() {
   } else if (gameMode === 'mp') {
     for (const rp of remotePlayers.values()) {
       if (rp.alive) targets.push(...rp.avatar.hitboxMeshes);
+    }
+    if (isMpHost()) {
+      for (const b of bots) {
+        if (b.alive) targets.push(...b.avatar.hitboxMeshes);
+      }
+    } else {
+      for (const rb of remoteBots.values()) {
+        if (rb.alive) targets.push(...rb.avatar.hitboxMeshes);
+      }
     }
   }
 
@@ -1944,6 +2051,12 @@ function fireLocalWeapon() {
         if (b && b.alive) {
           damageBot(b, dmg, isHeadshotHit, player);
         }
+      } else if (eType === 'mpbot') {
+        const rb = remoteBots.get(eId);
+        if (rb && rb.alive) {
+          rb.avatar.flashHit(isHeadshotHit);
+          wsSend({ type: 'hitBot', botId: eId, damage: dmg, headshot: isHeadshotHit, knife: false });
+        }
       } else if (eType === 'remote') {
         const rp = remotePlayers.get(eId);
         if (rp && rp.alive) {
@@ -1978,17 +2091,16 @@ function fireLocalWeapon() {
     });
   }
 
-  // Simple, Predictable Recoil Kick (tightens by 25% when crouched!)
+  // Simple, Predictable Recoil Kick
   const isAds = mouseDownR && !player.reloading;
-  const crouchMult = player.crouching ? 0.75 : 1.0;
-  const pitchKick = (isAds ? 0.0085 : 0.0115) * crouchMult;
-  const yawKick = Math.sin(player.burstCount * 1.1) * (isAds ? 0.0015 : 0.0022) * crouchMult;
+  const pitchKick = isAds ? 0.0085 : 0.0115;
+  const yawKick = Math.sin(player.burstCount * 1.1) * (isAds ? 0.0015 : 0.0022);
   player.burstCount++;
   player.pitch = clamp(player.pitch + pitchKick, -1.48, 1.48);
   player.yaw += yawKick;
   player.recoilRecoverPitch = Math.min(0.18, player.recoilRecoverPitch + pitchKick);
   player.timeSinceShot = 0;
-  player.crosshairBloom = Math.min(isAds ? 5.5 : 14.5, player.crosshairBloom + (isAds ? 1.4 : 2.9) * crouchMult);
+  player.crosshairBloom = Math.min(isAds ? 5.5 : 14.5, player.crosshairBloom + (isAds ? 1.4 : 2.9));
 
   // Auto-reload on empty mag
   if (player.ammo <= 0) {
@@ -2005,6 +2117,13 @@ function wsSend(obj) {
   }
 }
 
+function clearRemoteBots() {
+  for (const rb of remoteBots.values()) {
+    rb.avatar.dispose();
+  }
+  remoteBots.clear();
+}
+
 function closeMultiplayer() {
   if (ws) {
     try {
@@ -2016,12 +2135,16 @@ function closeMultiplayer() {
     ws = null;
   }
   myNetId = null;
+  mpHostId = null;
+  mpBotCount = 4;
+  mpRoomState = 'lobby';
   currentRoomCode = '';
   mpRoster = [];
   for (const rp of remotePlayers.values()) {
     rp.avatar.dispose();
   }
   remotePlayers.clear();
+  clearRemoteBots();
 }
 
 function ensureRemotePlayer(pInfo) {
@@ -2042,7 +2165,6 @@ function ensureRemotePlayer(pInfo) {
       pitch: 0,
       hp: 100,
       alive: true,
-      crouching: false,
       deathTime: 0,
       initialized: false,
       avatar,
@@ -2050,6 +2172,197 @@ function ensureRemotePlayer(pInfo) {
     remotePlayers.set(pInfo.id, rp);
   }
   return rp;
+}
+
+function syncRemoteBots(aiList) {
+  if (!Array.isArray(aiList)) return;
+  const seen = new Set();
+  for (const e of aiList) {
+    if (!e || !e.id) continue;
+    seen.add(e.id);
+    let rb = remoteBots.get(e.id);
+    const nx = Number(e.x) || 0;
+    const ny = Number(e.y) || 0;
+    const nz = Number(e.z) || 0;
+    const nyaw = Number(e.yaw) || 0;
+    if (!rb) {
+      const avatar = createAvatarMesh(e.c || '#ef4444', e.n || 'BOT', 'mpbot', e.id);
+      avatar.root.position.set(nx, ny, nz);
+      avatar.root.rotation.y = nyaw;
+      entityGroup.add(avatar.root);
+      rb = {
+        id: e.id,
+        name: e.n || 'BOT',
+        color: e.c || '#ef4444',
+        isBot: true,
+        pos: new THREE.Vector3(nx, ny, nz),
+        targetPos: new THREE.Vector3(nx, ny, nz),
+        yaw: nyaw,
+        targetYaw: nyaw,
+        hp: e.hp ?? 100,
+        alive: e.a !== 0,
+        deathTime: 0,
+        kills: Number(e.k) || 0,
+        deaths: Number(e.d) || 0,
+        initialized: true,
+        avatar,
+      };
+      remoteBots.set(e.id, rb);
+    } else {
+      rb.targetPos.set(nx, ny, nz);
+      rb.targetYaw = nyaw;
+      const wasAlive = rb.alive;
+      rb.alive = e.a !== 0;
+      if (wasAlive && !rb.alive) rb.deathTime = 0;
+      if (!wasAlive && rb.alive) {
+        rb.pos.copy(rb.targetPos);
+        rb.deathTime = 0;
+      }
+      rb.hp = e.hp ?? 100;
+      rb.kills = Number(e.k) || 0;
+      rb.deaths = Number(e.d) || 0;
+    }
+    rb.avatar.setHp(rb.hp, rb.name);
+  }
+  for (const [id, rb] of remoteBots.entries()) {
+    if (!seen.has(id)) {
+      rb.avatar.dispose();
+      remoteBots.delete(id);
+    }
+  }
+}
+
+function applyLobbyPayload(msg) {
+  if (msg.code) currentRoomCode = msg.code;
+  if (msg.hostId) mpHostId = msg.hostId;
+  if (msg.state) mpRoomState = msg.state;
+  if (msg.killLimit !== undefined && msg.killLimit !== null) {
+    killLimit = Number(msg.killLimit) || 20;
+  }
+  if (msg.bots !== undefined && msg.bots !== null) {
+    mpBotCount = clamp(Math.floor(Number(msg.bots) || 0), 0, 8);
+  }
+  if (Array.isArray(msg.players)) {
+    syncRemoteRoster(msg.players);
+  }
+}
+
+function renderLobby(customError = null) {
+  DOM.lobbyCode.textContent = currentRoomCode || '----';
+  DOM.lobbyCount.textContent = `${mpRoster.length} / 8 PLAYERS`;
+
+  DOM.lobbyPlayers.innerHTML = mpRoster
+    .map((p) => {
+      const isHost = p.id === mpHostId;
+      const isMe = p.id === myNetId;
+      const isReady = Boolean(p.ready);
+      return (
+        `<div class="lobby-player-row">` +
+        `<div class="lobby-player-left">` +
+        `<span class="lobby-dot" style="background:${escapeHtml(p.color || '#38bdf8')}"></span>` +
+        `<span>${escapeHtml(p.name || 'Operator')}</span>` +
+        `${isMe ? '<span class="you-tag">(YOU)</span>' : ''}` +
+        `${isHost ? '<span class="host-tag">HOST</span>' : ''}` +
+        `</div>` +
+        `<span class="ready-pill ${isReady ? 'is-ready' : 'not-ready'}">${isReady ? 'READY ✓' : 'NOT READY'}</span>` +
+        `</div>`
+      );
+    })
+    .join('');
+
+  const amHost = isLobbyHost();
+  const me = mpRoster.find((p) => p.id === myNetId);
+  const myReady = Boolean(me?.ready);
+  const notReadyCount = mpRoster.filter((p) => !p.ready).length;
+  const allReady = mpRoster.length >= 1 && notReadyCount === 0;
+
+  DOM.lobbyHostControls.classList.toggle('hidden', !amHost);
+  DOM.lobbyGuestSummary.classList.toggle('hidden', amHost);
+
+  if (amHost) {
+    if (document.activeElement !== DOM.lobbyBots) {
+      DOM.lobbyBots.value = String(mpBotCount);
+    }
+    DOM.lobbyBotsVal.textContent = String(mpBotCount);
+    if (document.activeElement !== DOM.lobbyKills) {
+      DOM.lobbyKills.value = String(killLimit);
+    }
+  } else {
+    const hostPlayer = mpRoster.find((p) => p.id === mpHostId);
+    const hostName = hostPlayer ? hostPlayer.name : 'Host';
+    DOM.lobbyGuestSummary.innerHTML =
+      `<div><strong>Host:</strong> ${escapeHtml(hostName)}</div>` +
+      `<div><strong>AI Bots:</strong> ${mpBotCount}</div>` +
+      `<div><strong>Kill Limit:</strong> First to ${killLimit} Kills</div>` +
+      `<div style="margin-top:6px;color:#94a3b8;">Only the Host can edit settings and start once everyone is Ready.</div>`;
+  }
+
+  DOM.btnLobbyReady.textContent = myReady ? 'READY ✓ (CLICK TO UNREADY)' : 'READY UP';
+  DOM.btnLobbyReady.classList.toggle('btn-ready-on', myReady);
+  DOM.btnLobbyReady.classList.toggle('btn-cyan', !myReady);
+
+  DOM.btnLobbyStart.classList.toggle('hidden', !amHost);
+  DOM.btnLobbyStart.disabled = !allReady;
+
+  if (customError) {
+    DOM.lobbyStatus.textContent = customError;
+    DOM.lobbyStatus.style.color = '#f87171';
+  } else if (allReady) {
+    DOM.lobbyStatus.textContent = amHost
+      ? 'All players are Ready! Click START MATCH to deploy.'
+      : 'All players are Ready — waiting for Host to start...';
+    DOM.lobbyStatus.style.color = '#86efac';
+  } else {
+    DOM.lobbyStatus.textContent = `Waiting for ${notReadyCount} player${notReadyCount === 1 ? '' : 's'} to click READY UP...`;
+    DOM.lobbyStatus.style.color = '#00e5ff';
+  }
+}
+
+function enterLobby(playersList = null) {
+  if (document.pointerLockElement) document.exitPointerLock();
+  clearBots();
+  clearRemoteBots();
+  clearTrainingDummies();
+  clearBulletDecals();
+  clearFx();
+
+  gameMode = 'lobby';
+  matchEnded = false;
+  mouseDownL = false;
+  mouseDownR = false;
+  for (const k in keys) keys[k] = false;
+
+  if (currentMapKey !== 'mall') {
+    loadMap('mall');
+  }
+  weapon.setVisible(false);
+  camera.fov = FOV_HIP;
+  camera.updateProjectionMatrix();
+
+  DOM.hud.classList.add('hidden');
+  DOM.lockPrompt.classList.add('hidden');
+  DOM.respawnBanner.classList.add('hidden');
+  DOM.scoreboard.classList.add('hidden');
+  DOM.screenMenu.classList.remove('active');
+  DOM.screenGameOver.classList.remove('active');
+  DOM.screenLobby.classList.add('active');
+
+  if (Array.isArray(playersList)) {
+    syncRemoteRoster(playersList);
+  }
+  renderLobby();
+}
+
+function copyInviteLink(btnEl) {
+  const shareUrl = `${location.origin}${location.pathname}?room=${encodeURIComponent(currentRoomCode)}`;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(shareUrl).catch(() => {});
+  }
+  const orig = btnEl.textContent;
+  btnEl.textContent = 'COPIED!';
+  setTimeout(() => {
+    btnEl.textContent = orig;
+  }, 1500);
 }
 
 function syncRemoteRoster(playersList) {
@@ -2095,7 +2408,7 @@ function connectAndSendRoom(actionPayload) {
   };
 
   ws.onclose = () => {
-    if (gameMode === 'mp') {
+    if (gameMode === 'mp' || gameMode === 'lobby') {
       returnToMenu('Disconnected from multiplayer room.', true);
     }
   };
@@ -2115,59 +2428,104 @@ function connectAndSendRoom(actionPayload) {
         break;
 
       case 'error':
-        setMenuStatus(msg.message || 'Room error.', true);
-        closeMultiplayer();
+        if (gameMode === 'lobby' && msg.fatal === false) {
+          renderLobby(msg.message || 'Action blocked.');
+        } else {
+          setMenuStatus(msg.message || 'Room error.', true);
+          closeMultiplayer();
+        }
         break;
 
       case 'roomJoined':
-        currentRoomCode = msg.code || 'MALL';
-        killLimit = msg.killLimit || 20;
+        applyLobbyPayload(msg);
+        if (mpRoomState === 'playing') {
+          startMatch('mp', msg.players || []);
+        } else {
+          enterLobby(msg.players || []);
+        }
+        break;
+
+      case 'lobbyUpdate':
+        applyLobbyPayload(msg);
+        if (gameMode === 'lobby') {
+          renderLobby();
+        }
+        break;
+
+      case 'matchStarted':
+        applyLobbyPayload(msg);
+        mpRoomState = 'playing';
         startMatch('mp', msg.players || []);
         break;
 
       case 'playerJoined':
-        syncRemoteRoster(msg.players);
-        if (msg.player && msg.player.name) {
+        applyLobbyPayload(msg);
+        if (gameMode === 'lobby') {
+          renderLobby();
+        } else if (msg.player && msg.player.name) {
           pushKillfeed('', '', false, `${msg.player.name} joined the mall`);
         }
         break;
 
       case 'playerLeft': {
         const left = remotePlayers.get(msg.id);
-        if (left) {
-          pushKillfeed('', '', false, `${left.name} left the match`);
+        const prevHost = mpHostId;
+        applyLobbyPayload(msg);
+        const promotedToHost = Boolean(myNetId && prevHost !== myNetId && mpHostId === myNetId);
+        if (gameMode === 'lobby') {
+          renderLobby();
+        } else {
+          if (left) {
+            pushKillfeed('', '', false, `${left.name} left the match`);
+          }
+          if (promotedToHost && gameMode === 'mp' && !matchEnded && mpBotCount > 0) {
+            clearRemoteBots();
+            spawnBots(mpBotCount);
+          }
         }
-        syncRemoteRoster(msg.players);
         break;
       }
 
       case 'state': {
         const rp = remotePlayers.get(msg.id);
-        if (!rp) break;
-        const nx = Number(msg.x) || 0;
-        const ny = Number(msg.y) || 0;
-        const nz = Number(msg.z) || 0;
-        if (!rp.initialized) {
-          rp.pos.set(nx, ny, nz);
-          rp.targetPos.set(nx, ny, nz);
-          rp.yaw = Number(msg.yaw) || 0;
-          rp.targetYaw = rp.yaw;
-          rp.initialized = true;
-        } else {
-          rp.targetPos.set(nx, ny, nz);
-          rp.targetYaw = Number(msg.yaw) || 0;
+        if (rp) {
+          const nx = Number(msg.x) || 0;
+          const ny = Number(msg.y) || 0;
+          const nz = Number(msg.z) || 0;
+          if (!rp.initialized) {
+            rp.pos.set(nx, ny, nz);
+            rp.targetPos.set(nx, ny, nz);
+            rp.yaw = Number(msg.yaw) || 0;
+            rp.targetYaw = rp.yaw;
+            rp.initialized = true;
+          } else {
+            rp.targetPos.set(nx, ny, nz);
+            rp.targetYaw = Number(msg.yaw) || 0;
+          }
+          rp.pitch = Number(msg.pitch) || 0;
+          const wasAlive = rp.alive;
+          rp.alive = msg.alive !== false;
+          if (wasAlive && !rp.alive) rp.deathTime = 0;
+          if (!wasAlive && rp.alive) {
+            rp.pos.copy(rp.targetPos);
+            rp.deathTime = 0;
+          }
+          rp.hp = msg.hp ?? 100;
+          rp.avatar.setHp(rp.hp, rp.name);
         }
-        rp.pitch = Number(msg.pitch) || 0;
-        rp.crouching = Boolean(msg.crouch);
-        const wasAlive = rp.alive;
-        rp.alive = msg.alive !== false;
-        if (wasAlive && !rp.alive) rp.deathTime = 0;
-        if (!wasAlive && rp.alive) {
-          rp.pos.copy(rp.targetPos);
-          rp.deathTime = 0;
+        if (msg.id === mpHostId && Array.isArray(msg.ai) && !isMpHost()) {
+          syncRemoteBots(msg.ai);
         }
-        rp.hp = msg.hp ?? 100;
-        rp.avatar.setHp(rp.hp, rp.name);
+        break;
+      }
+
+      case 'botDamaged': {
+        if (!isMpHost() || matchEnded) break;
+        const b = bots.find((x) => x.id === msg.botId);
+        if (b && b.alive) {
+          const dmg = clamp(Number(msg.damage) || 34, 1, 120);
+          damageBot(b, dmg, Boolean(msg.headshot), { id: msg.fromId, name: msg.fromName || 'Operator' }, Boolean(msg.knife));
+        }
         break;
       }
 
@@ -2209,6 +2567,15 @@ function connectAndSendRoom(actionPayload) {
 
       case 'killFeed': {
         syncRemoteRoster(msg.players);
+        if (isMpHost() && msg.killerId && !String(msg.victimId || '').startsWith('bot-')) {
+          const killerBot = bots.find((b) => b.id === msg.killerId);
+          if (killerBot) {
+            killerBot.kills++;
+            if (killerBot.kills >= killLimit) {
+              wsSend({ type: 'botWin', winnerId: killerBot.id, winnerName: killerBot.name });
+            }
+          }
+        }
         pushKillfeed(msg.killerName || 'Operator', msg.victimName || 'Operator', !!msg.headshot, null, !!msg.knife);
         if (msg.killerId === myNetId) {
           if (msg.knife) {
@@ -2247,14 +2614,30 @@ function updateRemotePlayers(dt) {
     if (!rp.alive) rp.deathTime += dt;
     rp.avatar.root.position.copy(rp.pos);
     rp.avatar.root.rotation.y = rp.yaw;
-    rp.avatar.animate(dt, speed, rp.alive, rp.deathTime, rp.crouching);
+    rp.avatar.animate(dt, speed, rp.alive, rp.deathTime);
   }
 
-  // Send local state at 20 Hz
+  if (!isMpHost()) {
+    for (const rb of remoteBots.values()) {
+      if (!rb.initialized) continue;
+      const prevX = rb.pos.x;
+      const prevZ = rb.pos.z;
+      rb.pos.lerp(rb.targetPos, smooth);
+      rb.yaw = lerpAngle(rb.yaw, rb.targetYaw, smooth);
+      const speed = Math.hypot(rb.pos.x - prevX, rb.pos.z - prevZ) / Math.max(dt, 0.001);
+
+      if (!rb.alive) rb.deathTime += dt;
+      rb.avatar.root.position.copy(rb.pos);
+      rb.avatar.root.rotation.y = rb.yaw;
+      rb.avatar.animate(dt, speed, rb.alive, rb.deathTime);
+    }
+  }
+
+  // Send local state at 20 Hz (Host also attaches compacted AI bot snapshots!)
   netStateAccum += dt;
   if (netStateAccum >= NET_STATE_INTERVAL) {
     netStateAccum = 0;
-    wsSend({
+    const pkt = {
       type: 'state',
       x: +player.pos.x.toFixed(2),
       y: +player.pos.y.toFixed(2),
@@ -2262,9 +2645,24 @@ function updateRemotePlayers(dt) {
       yaw: +player.yaw.toFixed(3),
       pitch: +player.pitch.toFixed(3),
       hp: Math.round(player.hp),
-      crouch: player.crouching ? 1 : 0,
       alive: player.alive,
-    });
+    };
+    if (isMpHost()) {
+      pkt.ai = bots.map((b) => ({
+        id: b.id,
+        n: b.name,
+        c: b.color,
+        x: +b.pos.x.toFixed(2),
+        y: +b.pos.y.toFixed(2),
+        z: +b.pos.z.toFixed(2),
+        yaw: +b.yaw.toFixed(2),
+        hp: Math.round(b.hp),
+        a: b.alive ? 1 : 0,
+        k: b.kills,
+        d: b.deaths,
+      }));
+    }
+    wsSend(pkt);
   }
 }
 
@@ -2297,6 +2695,7 @@ function startMatch(mode, initialRoster = null) {
   DOM.hudKillfeed.innerHTML = '';
 
   clearBots();
+  clearRemoteBots();
   clearTrainingDummies();
 
   if (mode === 'training') {
@@ -2330,8 +2729,11 @@ function startMatch(mode, initialRoster = null) {
       clearFx();
     }
     syncRemoteRoster(initialRoster || []);
+    if (myNetId === mpHostId && mpBotCount > 0) {
+      spawnBots(mpBotCount);
+    }
 
-    DOM.hudModeBadge.textContent = `MULTIPLAYER FFA · FIRST TO ${killLimit}`;
+    DOM.hudModeBadge.textContent = `MULTIPLAYER FFA · ${mpBotCount} BOTS · FIRST TO ${killLimit}`;
     DOM.hudRoomCode.textContent = currentRoomCode;
     DOM.hudRoomBadge.classList.remove('hidden');
     DOM.hudTrainStats.classList.add('hidden');
@@ -2342,6 +2744,7 @@ function startMatch(mode, initialRoster = null) {
   weapon.setVisible(true);
 
   DOM.screenMenu.classList.remove('active');
+  DOM.screenLobby.classList.remove('active');
   DOM.screenGameOver.classList.remove('active');
   DOM.hud.classList.remove('hidden');
   DOM.scoreboard.classList.add('hidden');
@@ -2354,6 +2757,7 @@ function returnToMenu(statusMsg = 'Ready — Click any mode to lock mouse and pl
   if (document.pointerLockElement) document.exitPointerLock();
   closeMultiplayer();
   clearBots();
+  clearRemoteBots();
   clearTrainingDummies();
   clearBulletDecals();
   clearFx();
@@ -2375,6 +2779,7 @@ function returnToMenu(statusMsg = 'Ready — Click any mode to lock mouse and pl
   DOM.lockPrompt.classList.add('hidden');
   DOM.respawnBanner.classList.add('hidden');
   DOM.scoreboard.classList.add('hidden');
+  DOM.screenLobby.classList.remove('active');
   DOM.screenGameOver.classList.remove('active');
   DOM.screenMenu.classList.add('active');
   setMenuStatus(statusMsg, isErr);
@@ -2435,9 +2840,7 @@ function updatePlayer(dt) {
       ex.struck = true;
       strikeKnifeTarget(ex.target);
     }
-    player.crouchBlend = lerp(player.crouchBlend, 0, 1 - Math.exp(-14 * dt));
-    player.crouching = false;
-    camera.position.set(player.pos.x, player.pos.y + lerp(EYE_HEIGHT, CROUCH_EYE_HEIGHT, player.crouchBlend), player.pos.z);
+    camera.position.set(player.pos.x, player.pos.y + EYE_HEIGHT, player.pos.z);
     camera.rotation.set(player.pitch, player.yaw, 0);
     // Dramatic close-up FOV punch during the stab plunge
     const execTargetFov = ex.timer > 0.14 ? FOV_KNIFE_EXEC : FOV_HIP;
@@ -2470,17 +2873,9 @@ function updatePlayer(dt) {
     player.burstCount = 0;
   }
 
-  // Movement Input: Shift / C = Hold-to-Crouch (slower), W = Always Auto-Sprint!
+  // Movement Input: WASD Move, Shift = Sprint, RMB = ADS Zoom
   const isAds = pointerLocked && mouseDownR && !player.reloading;
-  const wantCrouch = pointerLocked && Boolean(keys.ShiftLeft || keys.ShiftRight || keys.KeyC);
-  if (wantCrouch) {
-    player.crouching = true;
-  } else if (player.crouching && canStandUp(player.pos)) {
-    player.crouching = false;
-  }
-  player.crouchBlend = lerp(player.crouchBlend, player.crouching ? 1 : 0, 1 - Math.exp(-15 * dt));
-
-  const isSprinting = pointerLocked && !isAds && !player.crouching && keys.KeyW;
+  const isSprinting = pointerLocked && Boolean(keys.ShiftLeft || keys.ShiftRight) && !isAds && Boolean(keys.KeyW);
 
   let wishX = 0;
   let wishZ = 0;
@@ -2492,14 +2887,7 @@ function updatePlayer(dt) {
   }
 
   const wishLen = Math.hypot(wishX, wishZ);
-  let targetSpeed;
-  if (player.crouching) {
-    targetSpeed = isAds ? CROUCH_ADS_SPEED : CROUCH_SPEED;
-  } else if (isAds) {
-    targetSpeed = ADS_SPEED;
-  } else {
-    targetSpeed = keys.KeyW ? SPRINT_SPEED : WALK_SPEED;
-  }
+  const targetSpeed = isAds ? ADS_SPEED : isSprinting ? SPRINT_SPEED : WALK_SPEED;
   let vx = 0;
   let vz = 0;
 
@@ -2520,9 +2908,8 @@ function updatePlayer(dt) {
   player.vel.x = lerp(player.vel.x, vx, blend);
   player.vel.z = lerp(player.vel.z, vz, blend);
 
-  // Jump (standing up automatically if crouched and room overhead)
+  // Jump
   if (pointerLocked && keys.Space && player.grounded) {
-    if (player.crouching && canStandUp(player.pos)) player.crouching = false;
     player.vel.y = JUMP_VEL;
     player.grounded = false;
   }
@@ -2550,13 +2937,12 @@ function updatePlayer(dt) {
     player.grounded = false;
   }
 
-  // Dynamic Crouch / Stand AABB Cylinder Collision
-  const curHeight = lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, player.crouchBlend);
-  resolveCollisions(player.pos, PLAYER_RADIUS, curHeight);
+  // Player AABB Cylinder Collision
+  resolveCollisions(player.pos, PLAYER_RADIUS, PLAYER_HEIGHT);
 
-  // Silent footsteps while crouched; rhythmic sprint steps while standing
+  // Rhythmic footsteps
   const horizSpeed = Math.hypot(player.vel.x, player.vel.z);
-  if (player.grounded && horizSpeed > 1.4 && !player.crouching) {
+  if (player.grounded && horizSpeed > 1.4) {
     player.strideDist += horizSpeed * dt;
     const stepLen = isSprinting ? 2.55 : 2.1;
     if (player.strideDist >= stepLen) {
@@ -2567,9 +2953,8 @@ function updatePlayer(dt) {
     player.strideDist = 0;
   }
 
-  // Smooth Crouched/Standing Eye Camera Position, Rotation & ADS FOV Lerp
-  const curEye = lerp(EYE_HEIGHT, CROUCH_EYE_HEIGHT, player.crouchBlend);
-  camera.position.set(player.pos.x, player.pos.y + curEye, player.pos.z);
+  // Eye Camera Position, Rotation & ADS FOV Lerp
+  camera.position.set(player.pos.x, player.pos.y + EYE_HEIGHT, player.pos.z);
   camera.rotation.set(player.pitch, player.yaw, 0);
 
   const targetFov = isAds ? FOV_ADS : FOV_HIP;
@@ -2579,13 +2964,12 @@ function updatePlayer(dt) {
     camera.updateProjectionMatrix();
   }
 
-  // Dynamic Crosshair Spread (visibly tightens when crouched!)
+  // Dynamic Crosshair Spread
   player.crosshairBloom = Math.max(0, player.crosshairBloom - dt * 24);
-  const crouchSpreadMult = player.crouching ? 0.68 : 1.0;
   const targetSpread =
-    ((isAds ? 2.0 : 6.0) +
-      horizSpeed * (isAds ? 0.2 : 0.65) +
-      (player.grounded ? 0 : 7.5)) * crouchSpreadMult +
+    (isAds ? 2.0 : 6.0) +
+    horizSpeed * (isAds ? 0.2 : 0.65) +
+    (player.grounded ? 0 : 7.5) +
     player.crosshairBloom;
   player.currentSpread = lerp(player.currentSpread, targetSpread, 1 - Math.exp(-18 * dt));
   DOM.crosshair.style.setProperty('--spread', `${player.currentSpread.toFixed(1)}px`);
@@ -2662,6 +3046,10 @@ DOM.inpBots.addEventListener('input', () => {
   DOM.botsVal.textContent = DOM.inpBots.value;
 });
 
+DOM.inpMpBots.addEventListener('input', () => {
+  DOM.mpBotsVal.textContent = DOM.inpMpBots.value;
+});
+
 DOM.btnPlayFfa.addEventListener('click', () => {
   startMatch('ffa');
 });
@@ -2673,13 +3061,15 @@ DOM.btnPlayTrain.addEventListener('click', () => {
 DOM.btnCreateRoom.addEventListener('click', () => {
   readProfileInputs();
   weapon.audio?.unlock?.();
+  const parsedBots = parseInt(DOM.inpMpBots.value, 10);
+  const botsReq = Number.isFinite(parsedBots) ? clamp(parsedBots, 0, 8) : 4;
   connectAndSendRoom({
     type: 'createRoom',
     name: player.name,
     color: player.color,
     password: DOM.inpRoomPass.value || '',
     killLimit: 20,
-    bots: 0,
+    bots: botsReq,
   });
 });
 
@@ -2703,15 +3093,41 @@ DOM.btnJoinRoom.addEventListener('click', () => {
 
 DOM.btnCopyLink.addEventListener('click', (e) => {
   e.stopPropagation();
-  const shareUrl = `${location.origin}${location.pathname}?room=${encodeURIComponent(currentRoomCode)}`;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(shareUrl).catch(() => {});
-  }
-  const orig = DOM.btnCopyLink.textContent;
-  DOM.btnCopyLink.textContent = 'COPIED!';
-  setTimeout(() => {
-    DOM.btnCopyLink.textContent = orig;
-  }, 1500);
+  copyInviteLink(DOM.btnCopyLink);
+});
+
+DOM.btnLobbyCopy.addEventListener('click', () => {
+  copyInviteLink(DOM.btnLobbyCopy);
+});
+
+DOM.lobbyBots.addEventListener('input', () => {
+  if (!isLobbyHost()) return;
+  const n = parseInt(DOM.lobbyBots.value, 10);
+  mpBotCount = Number.isFinite(n) ? clamp(n, 0, 8) : 4;
+  DOM.lobbyBotsVal.textContent = String(mpBotCount);
+  wsSend({ type: 'configure', bots: mpBotCount, killLimit });
+});
+
+DOM.lobbyKills.addEventListener('change', () => {
+  if (!isLobbyHost()) return;
+  const kl = parseInt(DOM.lobbyKills.value, 10);
+  killLimit = Number.isFinite(kl) ? clamp(kl, 5, 50) : 20;
+  wsSend({ type: 'configure', bots: mpBotCount, killLimit });
+});
+
+DOM.btnLobbyReady.addEventListener('click', () => {
+  const me = mpRoster.find((p) => p.id === myNetId);
+  const nextReady = !Boolean(me?.ready);
+  wsSend({ type: 'setReady', ready: nextReady });
+});
+
+DOM.btnLobbyStart.addEventListener('click', () => {
+  if (!isLobbyHost()) return;
+  wsSend({ type: 'startMatch' });
+});
+
+DOM.btnLobbyLeave.addEventListener('click', () => {
+  returnToMenu('Left multiplayer lobby.');
 });
 
 DOM.btnResumePlay.addEventListener('click', () => {
@@ -2726,11 +3142,8 @@ DOM.btnPlayAgain.addEventListener('click', () => {
   DOM.screenGameOver.classList.remove('active');
   matchEnded = false;
   if (gameMode === 'mp') {
-    player.kills = 0;
-    player.deaths = 0;
-    updateHudScore();
-    spawnLocalPlayer(false);
-    requestLock();
+    enterLobby(mpRoster);
+    wsSend({ type: 'syncLobby' });
   } else {
     startMatch(gameMode === 'training' ? 'training' : 'ffa');
   }
@@ -2741,7 +3154,7 @@ DOM.btnGoMenu.addEventListener('click', () => {
 });
 
 DOM.canvas.addEventListener('click', () => {
-  if (gameMode !== 'menu' && !matchEnded && !pointerLocked) {
+  if (gameMode !== 'menu' && gameMode !== 'lobby' && !matchEnded && !pointerLocked) {
     requestLock();
   }
 });
@@ -2755,14 +3168,14 @@ document.addEventListener('pointerlockchange', () => {
     mouseDownR = false;
     for (const k in keys) keys[k] = false;
     DOM.scoreboard.classList.add('hidden');
-    if (gameMode !== 'menu' && !matchEnded) {
+    if (gameMode !== 'menu' && gameMode !== 'lobby' && !matchEnded) {
       DOM.lockPrompt.classList.remove('hidden');
     }
   }
 });
 
 document.addEventListener('mousemove', (e) => {
-  if (!pointerLocked || gameMode === 'menu' || matchEnded || !player.alive || player.knifeExec) return;
+  if (!pointerLocked || gameMode === 'menu' || gameMode === 'lobby' || matchEnded || !player.alive || player.knifeExec) return;
   // Guard against spurious first-frame pointer-lock spikes
   if (Math.abs(e.movementX) > 320 || Math.abs(e.movementY) > 320) return;
 
@@ -2781,7 +3194,7 @@ document.addEventListener('mousemove', (e) => {
 });
 
 window.addEventListener('mousedown', (e) => {
-  if (!pointerLocked || gameMode === 'menu' || matchEnded) return;
+  if (!pointerLocked || gameMode === 'menu' || gameMode === 'lobby' || matchEnded) return;
   if (e.button === 0) mouseDownL = true;
   if (e.button === 2) mouseDownR = true;
 });
@@ -2792,11 +3205,11 @@ window.addEventListener('mouseup', (e) => {
 });
 
 window.addEventListener('contextmenu', (e) => {
-  if (gameMode !== 'menu') e.preventDefault();
+  if (gameMode !== 'menu' && gameMode !== 'lobby') e.preventDefault();
 });
 
 window.addEventListener('keydown', (e) => {
-  if (gameMode === 'menu') return;
+  if (gameMode === 'menu' || gameMode === 'lobby') return;
 
   if (e.code === 'Tab') {
     e.preventDefault();
@@ -2835,8 +3248,8 @@ function animate(now) {
   const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
   lastTime = now;
 
-  if (gameMode === 'menu') {
-    // Live 3D Mall Atrium Camera Orbit Preview behind the menu card
+  if (gameMode === 'menu' || gameMode === 'lobby') {
+    // Live 3D Mall Atrium Camera Orbit Preview behind the menu / waiting room card
     menuOrbitAngle += dt * 0.22;
     const radius = 14.5;
     camera.position.set(
@@ -2852,6 +3265,7 @@ function animate(now) {
     } else if (gameMode === 'ffa') {
       updateBots(dt);
     } else if (gameMode === 'mp') {
+      if (isMpHost()) updateBots(dt);
       updateRemotePlayers(dt);
     }
     updateFx(dt);
@@ -2867,6 +3281,9 @@ function animate(now) {
 (function init() {
   DOM.sensVal.textContent = parseFloat(DOM.inpSens.value).toFixed(1);
   DOM.botsVal.textContent = DOM.inpBots.value;
+  if (DOM.mpBotsVal && DOM.inpMpBots) {
+    DOM.mpBotsVal.textContent = DOM.inpMpBots.value;
+  }
 
   const params = new URLSearchParams(window.location.search);
   const urlRoom = (params.get('room') || '').trim().toUpperCase().slice(0, 4);

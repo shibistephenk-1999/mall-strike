@@ -26,7 +26,7 @@ html, body {
 }
 .overlay.active { display: flex; }
 
-.menu-card, .gameover-card {
+.menu-card, .gameover-card, .lobby-card {
   width: min(920px, 94vw);
   padding: 24px 28px;
   border-radius: 16px;
@@ -65,6 +65,10 @@ h1 span { color: var(--red); }
 .mode-box p { margin: 0; font-size: 12.5px; color: var(--dim); line-height: 1.4; }
 .mini-list { margin: 0; padding-left: 18px; font-size: 12px; color: #cbd5e1; line-height: 1.5; }
 
+.mp-config-row {
+  display: grid; grid-template-columns: 220px 1fr; gap: 14px; align-items: center;
+}
+.mp-hint { font-size: 12px; color: var(--dim); line-height: 1.4; }
 .mp-row { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 10px; }
 .status-line { font-size: 12px; color: var(--cyan); min-height: 16px; }
 
@@ -73,10 +77,55 @@ h1 span { color: var(--red); }
   letter-spacing: 0.08em; cursor: pointer; transition: transform 0.08s ease, filter 0.15s ease;
 }
 .btn:hover { filter: brightness(1.12); transform: translateY(-1px); }
+.btn:disabled { opacity: 0.42; cursor: not-allowed; filter: grayscale(0.35); transform: none; }
 .btn-primary { background: linear-gradient(135deg, #ef4444, #b91c1c); color: #fff; }
 .btn-cyan { background: linear-gradient(135deg, #00e5ff, #0284c7); color: #04131c; }
 .btn-gold { background: linear-gradient(135deg, #facc15, #ca8a04); color: #111827; }
 .btn-secondary { background: rgba(255, 255, 255, 0.12); color: #fff; border: 1px solid var(--border); }
+.btn-ready-on { background: linear-gradient(135deg, #22c55e, #15803d); color: #fff; box-shadow: 0 0 18px rgba(34, 197, 94, 0.35); }
+
+/* WAITING ROOM LOBBY */
+.lobby-title { margin: 2px 0 0; font-size: 30px; font-weight: 900; letter-spacing: 0.06em; line-height: 1; }
+.lobby-title span { color: var(--gold); }
+.lobby-header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.lobby-grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 14px; margin-bottom: 14px; }
+.lobby-box {
+  padding: 16px; border-radius: 12px; background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px;
+}
+.lobby-box h3 { margin: 0; font-size: 13px; letter-spacing: 0.08em; color: #fff; }
+.lobby-players { display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow-y: auto; }
+.lobby-player-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 12px; border-radius: 9px; background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1); font-size: 14px; font-weight: 700;
+}
+.lobby-player-left { display: flex; align-items: center; gap: 8px; }
+.lobby-dot { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(255, 255, 255, 0.35); }
+.host-tag {
+  padding: 2px 7px; border-radius: 5px; font-size: 10px; font-weight: 900; letter-spacing: 0.08em;
+  background: rgba(250, 204, 21, 0.2); border: 1px solid rgba(250, 204, 21, 0.5); color: var(--gold);
+}
+.you-tag { font-size: 11px; color: var(--cyan); font-weight: 800; }
+.ready-pill {
+  padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 900; letter-spacing: 0.06em;
+}
+.ready-pill.is-ready { background: rgba(34, 197, 94, 0.2); border: 1px solid #22c55e; color: #86efac; }
+.ready-pill.not-ready { background: rgba(250, 204, 21, 0.14); border: 1px solid rgba(250, 204, 21, 0.4); color: #fde047; }
+.lobby-settings { display: flex; flex-direction: column; gap: 12px; }
+.lobby-select {
+  padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
+  background: #0f172a; color: var(--text); font-size: 14px; font-weight: 700; cursor: pointer;
+}
+.lobby-summary {
+  padding: 12px; border-radius: 9px; background: rgba(0, 229, 255, 0.08);
+  border: 1px solid rgba(0, 229, 255, 0.25); font-size: 13px; color: #e2e8f0; line-height: 1.6;
+}
+.lobby-status {
+  padding: 9px 14px; border-radius: 8px; background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border); font-size: 13px; font-weight: 700; color: var(--cyan); text-align: center;
+}
+.lobby-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; flex-wrap: wrap; }
 
 .controls-strip {
   margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border);

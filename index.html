@@ -59,6 +59,13 @@
 
         <div class="mode-box wide">
           <h3>PRIVATE MULTIPLAYER ROOM (PLAY WITH FRIENDS)</h3>
+          <div class="mp-config-row">
+            <label class="field">
+              <span>Room AI Bots: <strong id="mp-bots-val">4</strong></span>
+              <input id="inp-mp-bots" type="range" min="0" max="8" step="1" value="4">
+            </label>
+            <span class="mp-hint">Players wait in lobby until everyone clicks Ready, then Host starts.</span>
+          </div>
           <div class="mp-row">
             <input id="inp-room-code" type="text" maxlength="4" placeholder="ROOM CODE (e.g. MALL)">
             <input id="inp-room-pass" type="password" maxlength="20" placeholder="Optional Password">
@@ -70,8 +77,8 @@
       </div>
 
       <footer class="controls-strip">
-        <span><kbd>WASD</kbd> Auto-Sprint Move</span>
-        <span><kbd>Shift</kbd> / <kbd>C</kbd> Crouch</span>
+        <span><kbd>WASD</kbd> Move</span>
+        <span><kbd>Shift</kbd> Sprint</span>
         <span><kbd>E</kbd> / <kbd>V</kbd> Knife Stab</span>
         <span><kbd>LMB</kbd> Full-Auto AR</span>
         <span><kbd>RMB</kbd> ADS Zoom</span>
@@ -80,6 +87,56 @@
         <span><kbd>Tab</kbd> Scoreboard</span>
         <span><kbd>Esc</kbd> Pause</span>
       </footer>
+    </div>
+  </div>
+
+  <!-- MULTIPLAYER WAITING ROOM LOBBY -->
+  <div id="screen-lobby" class="overlay">
+    <div class="lobby-card">
+      <div class="brand-row">
+        <div>
+          <span class="kicker">MULTIPLAYER WAITING ROOM // PRE-MATCH</span>
+          <h2 class="lobby-title">ROOM <span id="lobby-code">----</span></h2>
+        </div>
+        <div class="lobby-header-actions">
+          <span id="lobby-count" class="weapon-chip">1 / 8 PLAYERS</span>
+          <button id="btn-lobby-copy" class="btn btn-cyan">COPY INVITE LINK</button>
+        </div>
+      </div>
+
+      <div class="lobby-grid">
+        <div class="lobby-box">
+          <h3>SQUAD ROSTER (ALL MUST READY UP)</h3>
+          <div id="lobby-players" class="lobby-players"></div>
+        </div>
+
+        <div class="lobby-box">
+          <h3>MATCH SETTINGS</h3>
+          <div id="lobby-host-controls" class="lobby-settings">
+            <label class="field">
+              <span>AI Bots in Match: <strong id="lobby-bots-val">4</strong></span>
+              <input id="lobby-bots" type="range" min="0" max="8" step="1" value="4">
+            </label>
+            <label class="field">
+              <span>Kill Limit</span>
+              <select id="lobby-kills" class="lobby-select">
+                <option value="10">First to 10 Kills</option>
+                <option value="20" selected>First to 20 Kills</option>
+                <option value="30">First to 30 Kills</option>
+              </select>
+            </label>
+          </div>
+          <div id="lobby-guest-summary" class="lobby-summary hidden"></div>
+        </div>
+      </div>
+
+      <div id="lobby-status" class="lobby-status">Click READY UP — Host can start once every player is ready.</div>
+
+      <div class="lobby-actions">
+        <button id="btn-lobby-ready" class="btn btn-cyan">READY UP</button>
+        <button id="btn-lobby-start" class="btn btn-gold" disabled>START MATCH (HOST)</button>
+        <button id="btn-lobby-leave" class="btn btn-secondary">LEAVE LOBBY</button>
+      </div>
     </div>
   </div>
 
@@ -122,7 +179,7 @@
     <div id="lock-prompt" class="lock-prompt hidden">
       <div class="lock-box">
         <h2 id="lock-title">CLICK TO LOCK AIM</h2>
-        <p id="lock-sub">WASD Auto-Sprint · Shift Crouch · E/V Knife Stab · LMB Fire · RMB Zoom · R Reload</p>
+        <p id="lock-sub">WASD Move · Shift Sprint · E/V Knife Stab · LMB Fire · RMB Zoom · R Reload</p>
         <div class="lock-btns">
           <button id="btn-resume-play" class="btn btn-primary">RESUME</button>
           <button id="btn-exit-menu" class="btn btn-secondary">MAIN MENU</button>
