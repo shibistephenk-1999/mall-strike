@@ -46,7 +46,7 @@ h1 span { color: var(--red); }
   background: rgba(239, 68, 68, 0.18); border: 1px solid rgba(239, 68, 68, 0.5); color: #fca5a5;
 }
 
-.profile-row { display: grid; grid-template-columns: 1.4fr 0.6fr 1.2fr; gap: 12px; margin-bottom: 16px; }
+.profile-row { display: grid; grid-template-columns: 1.2fr 0.55fr 1fr 1fr; gap: 12px; margin-bottom: 16px; }
 .field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--dim); font-weight: 600; }
 .field input[type="text"], .field input[type="password"], .mp-row input {
   padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
@@ -190,6 +190,7 @@ kbd {
   position: absolute; width: 3px; height: 3px; border-radius: 50%;
   background: #22ff66; box-shadow: 0 0 4px #000; transform: translate(-50%, -50%);
 }
+.crosshair.assist-on .ch-dot { background: var(--gold); box-shadow: 0 0 6px var(--gold); }
 .ch-line { position: absolute; background: #22ff66; box-shadow: 0 0 3px #000; }
 .ch-line.top { width: 2px; height: 9px; left: -1px; bottom: var(--spread); }
 .ch-line.bottom { width: 2px; height: 9px; left: -1px; top: var(--spread); }

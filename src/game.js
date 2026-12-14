@@ -52,6 +52,8 @@ const DOM = {
   inpColor: $('inp-color'),
   inpSens: $('inp-sens'),
   sensVal: $('sens-val'),
+  inpAimAssist: $('inp-aim-assist'),
+  aimAssistVal: $('aim-assist-val'),
   inpBots: $('inp-bots'),
   botsVal: $('bots-val'),
   inpMpBots: $('inp-mp-bots'),
@@ -951,6 +953,11 @@ const player = {
   currentSpread: 6,
   currentFov: FOV_HIP,
   strideDist: 0,
+
+  // Fair Aim Assist tracking & sticky sensitivity slowdown state
+  aimAssistWeight: 0,
+  lastMouseMoveMs: 0,
+  lastFastFlickMs: 0,
 };
 
 // HUD transient timers
@@ -1187,6 +1194,8 @@ function spawnLocalPlayer(firstSpawn = false) {
   player.burstCount = 0;
   player.recoilRecoverPitch = 0;
   player.crosshairBloom = 0;
+  player.aimAssistWeight = 0;
+  DOM.crosshair.classList.remove('assist-on');
   if (DOM.knifePrompt) DOM.knifePrompt.classList.add('hidden');
 
   if (sp.yaw !== null && sp.yaw !== undefined) {
@@ -1208,6 +1217,8 @@ function killLocalPlayer(killerName, isHeadshot) {
   if (!player.alive || matchEnded) return;
   player.alive = false;
   player.hp = 0;
+  player.aimAssistWeight = 0;
+  DOM.crosshair.classList.remove('assist-on');
   player.knifeExec = null;
   player.nearKnifeTarget = null;
   player.respawnTimer = RESPAWN_TIME;
@@ -2784,6 +2795,88 @@ function returnToMenu(statusMsg = 'Ready — Click any mode to lock mouse and pl
 }
 
 // ============================================================================
+// FAIR AIM ASSIST (ROTATIONAL CHEST TRACKING + STICKY SLOWDOWN, NO WALLHACK)
+// ============================================================================
+function findAimAssistTarget(isAds) {
+  if (!currentMap || !player.alive || matchEnded) return null;
+
+  const candidates = [];
+  if (gameMode === 'training') {
+    for (const d of trainingDummies) {
+      if (d.alive) candidates.push(d.avatar.root.position);
+    }
+  } else if (gameMode === 'ffa') {
+    for (const b of bots) {
+      if (b.alive) candidates.push(b.pos);
+    }
+  } else if (gameMode === 'mp') {
+    for (const rp of remotePlayers.values()) {
+      if (rp.alive && rp.initialized) candidates.push(rp.pos);
+    }
+    if (isMpHost()) {
+      for (const b of bots) {
+        if (b.alive) candidates.push(b.pos);
+      }
+    } else {
+      for (const rb of remoteBots.values()) {
+        if (rb.alive && rb.initialized) candidates.push(rb.pos);
+      }
+    }
+  }
+  if (!candidates.length) return null;
+
+  const eyeX = player.pos.x;
+  const eyeY = player.pos.y + EYE_HEIGHT;
+  const eyeZ = player.pos.z;
+  const cosP = Math.cos(player.pitch);
+  const fwdX = -Math.sin(player.yaw) * cosP;
+  const fwdY = Math.sin(player.pitch);
+  const fwdZ = -Math.cos(player.yaw) * cosP;
+
+  const maxCone = isAds ? 0.115 : 0.095; // ~6.6 deg ADS, ~5.4 deg hip
+  const minDot = Math.cos(maxCone);
+  const maxDist = 34;
+
+  let best = null;
+  let bestAng = maxCone;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const tp = candidates[i];
+    const dx = tp.x - eyeX;
+    // Track upper chest (+1.24m), never snapping to head so headshots remain earned
+    const dy = (tp.y + 1.24) - eyeY;
+    const dz = tp.z - eyeZ;
+    const dist3D = Math.hypot(dx, dy, dz);
+    if (dist3D < 0.8 || dist3D > maxDist) continue;
+
+    const dot = (dx * fwdX + dy * fwdY + dz * fwdZ) / dist3D;
+    if (dot < minDot) continue;
+
+    const ang = Math.acos(clamp(dot, -1, 1));
+    if (ang >= bestAng) continue;
+
+    // Never pull through walls or pillars
+    if (!hasLineOfSight(player.pos, tp)) continue;
+
+    const aimYaw = Math.atan2(-dx, -dz);
+    const twoPi = Math.PI * 2;
+    const dyaw = (((aimYaw - player.yaw + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
+    const horizD = Math.max(0.4, Math.hypot(dx, dz));
+    const aimPitch = clamp(Math.atan2(dy, horizD), -1.48, 1.48);
+    const dpitch = aimPitch - player.pitch;
+
+    bestAng = ang;
+    best = {
+      ang,
+      dyaw,
+      dpitch,
+      coneWeight: clamp(1 - ang / maxCone, 0, 1),
+    };
+  }
+  return best;
+}
+
+// ============================================================================
 // PLAYER MOVEMENT, PHYSICS & CAMERA UPDATE
 // ============================================================================
 function updatePlayer(dt) {
@@ -2951,6 +3044,29 @@ function updatePlayer(dt) {
     player.strideDist = 0;
   }
 
+  // Fair Aim Assist: soft rotational tracking while engaging + reticle friction weight
+  const assistPct = clamp(parseFloat(DOM.inpAimAssist?.value ?? '40') || 0, 0, 100);
+  const assistStrength = assistPct / 100;
+  if (pointerLocked && !matchEnded && assistStrength > 0.01) {
+    const aa = findAimAssistTarget(isAds);
+    player.aimAssistWeight = aa ? aa.coneWeight * assistStrength : 0;
+    DOM.crosshair.classList.toggle('assist-on', Boolean(aa));
+
+    const nowMs = performance.now();
+    const isEngaging = isAds || mouseDownL || horizSpeed > 0.6 || (nowMs - player.lastMouseMoveMs) < 260;
+    const notFlicking = (nowMs - player.lastFastFlickMs) > 130;
+
+    if (aa && aa.ang > 0.012 && isEngaging && notFlicking) {
+      const pullRate = assistStrength * (isAds ? 4.4 : 2.8) * (0.35 + 0.65 * aa.coneWeight);
+      const factor = 1 - Math.exp(-pullRate * dt);
+      player.yaw += clamp(aa.dyaw * factor, -0.018, 0.018);
+      player.pitch = clamp(player.pitch + clamp(aa.dpitch * factor * 0.65, -0.012, 0.012), -1.48, 1.48);
+    }
+  } else {
+    player.aimAssistWeight = 0;
+    DOM.crosshair.classList.remove('assist-on');
+  }
+
   // Eye Camera Position, Rotation & ADS FOV Lerp
   camera.position.set(player.pos.x, player.pos.y + EYE_HEIGHT, player.pos.z);
   camera.rotation.set(player.pitch, player.yaw, 0);
@@ -3038,6 +3154,10 @@ window.addEventListener('resize', () => {
 
 DOM.inpSens.addEventListener('input', () => {
   DOM.sensVal.textContent = parseFloat(DOM.inpSens.value).toFixed(1);
+});
+
+DOM.inpAimAssist.addEventListener('input', () => {
+  DOM.aimAssistVal.textContent = `${DOM.inpAimAssist.value}%`;
 });
 
 DOM.inpBots.addEventListener('input', () => {
@@ -3177,9 +3297,16 @@ document.addEventListener('mousemove', (e) => {
   // Guard against spurious first-frame pointer-lock spikes
   if (Math.abs(e.movementX) > 320 || Math.abs(e.movementY) > 320) return;
 
+  const nowMs = performance.now();
+  player.lastMouseMoveMs = nowMs;
+  if (Math.hypot(e.movementX, e.movementY) > 22) {
+    player.lastFastFlickMs = nowMs;
+  }
+
   const sens = parseFloat(DOM.inpSens.value) || 1.0;
   const adsMult = mouseDownR && !player.reloading ? 0.62 : 1.0;
-  const scale = 0.0020 * sens * adsMult;
+  const frictionMult = 1 - clamp((player.aimAssistWeight || 0) * 0.42, 0, 0.42);
+  const scale = 0.0020 * sens * adsMult * frictionMult;
 
   player.yaw -= e.movementX * scale;
   const dy = e.movementY * scale;
@@ -3278,6 +3405,9 @@ function animate(now) {
 // ============================================================================
 (function init() {
   DOM.sensVal.textContent = parseFloat(DOM.inpSens.value).toFixed(1);
+  if (DOM.aimAssistVal && DOM.inpAimAssist) {
+    DOM.aimAssistVal.textContent = `${DOM.inpAimAssist.value}%`;
+  }
   DOM.botsVal.textContent = DOM.inpBots.value;
   if (DOM.mpBotsVal && DOM.inpMpBots) {
     DOM.mpBotsVal.textContent = DOM.inpMpBots.value;
