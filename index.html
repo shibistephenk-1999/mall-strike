@@ -70,15 +70,15 @@
       </div>
 
       <footer class="controls-strip">
-        <span><kbd>WASD</kbd> Move</span>
-        <span><kbd>Mouse</kbd> Aim</span>
+        <span><kbd>WASD</kbd> Auto-Sprint Move</span>
+        <span><kbd>Shift</kbd> / <kbd>C</kbd> Crouch</span>
+        <span><kbd>E</kbd> / <kbd>V</kbd> Knife Stab</span>
         <span><kbd>LMB</kbd> Full-Auto AR</span>
         <span><kbd>RMB</kbd> ADS Zoom</span>
         <span><kbd>R</kbd> Reload</span>
-        <span><kbd>Shift</kbd> Sprint</span>
         <span><kbd>Space</kbd> Jump</span>
         <span><kbd>Tab</kbd> Scoreboard</span>
-        <span><kbd>Esc</kbd> Pause / Unlock Mouse</span>
+        <span><kbd>Esc</kbd> Pause</span>
       </footer>
     </div>
   </div>
@@ -112,6 +112,9 @@
       <span class="hm-x a"></span>
       <span class="hm-x b"></span>
     </div>
+    <div id="knife-prompt" class="knife-prompt hidden">
+      <kbd>E</kbd> / <kbd>V</kbd> KNIFE STAB — <strong id="knife-target">ENEMY</strong>
+    </div>
     <div id="damage-flash" class="damage-flash"></div>
     <div id="kill-banner" class="kill-banner hidden">HEADSHOT +1</div>
 
@@ -119,7 +122,7 @@
     <div id="lock-prompt" class="lock-prompt hidden">
       <div class="lock-box">
         <h2 id="lock-title">CLICK TO LOCK AIM</h2>
-        <p id="lock-sub">Move mouse to aim · LMB Fire · RMB Zoom · R Reload</p>
+        <p id="lock-sub">WASD Auto-Sprint · Shift Crouch · E/V Knife Stab · LMB Fire · RMB Zoom · R Reload</p>
         <div class="lock-btns">
           <button id="btn-resume-play" class="btn btn-primary">RESUME</button>
           <button id="btn-exit-menu" class="btn btn-secondary">MAIN MENU</button>
@@ -158,7 +161,7 @@
       <div class="sb-card">
         <h3>MALL STRIKE — FFA LEADERBOARD</h3>
         <table>
-          <thead><tr><th>#</th><th>OPERATOR</th><th>KILLS</th><th>DEATHS</th></tr></thead>
+          <thead><tr><th>#</th><th>OPERATOR</th><th>KILLS</th><th>DEATHS</th><th>KDR</th></tr></thead>
           <tbody id="sb-body"></tbody>
         </table>
       </div>

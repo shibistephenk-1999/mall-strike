@@ -117,7 +117,19 @@ kbd {
   animation: kfIn 0.16s ease-out;
 }
 .kf-row.hs { border-left-color: var(--red); }
+.kf-row.knife { border-left-color: var(--gold); }
 .kf-hs { color: var(--red); font-weight: 900; margin: 0 5px; }
+.kf-knife { color: var(--gold); font-weight: 900; margin: 0 5px; }
+
+.knife-prompt {
+  position: absolute; top: 58%; left: 50%; transform: translateX(-50%);
+  padding: 6px 14px; border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9); border: 1.5px solid #facc15;
+  color: #fef08a; font-size: 12px; font-weight: 900; letter-spacing: 0.08em;
+  box-shadow: 0 6px 22px rgba(250, 204, 21, 0.35);
+  animation: kfIn 0.12s ease-out;
+}
+.knife-prompt kbd { background: rgba(250, 204, 21, 0.22); border-color: #facc15; color: #fff; margin-right: 4px; }
 @keyframes kfIn { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: translateX(0); } }
 
 /* DYNAMIC CROSSHAIR */

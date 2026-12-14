@@ -207,13 +207,15 @@ async def handle_ws(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
                 target_id = msg.get("targetId")
                 dmg = max(1, min(120, int(msg.get("damage") or 34)))
                 hs = bool(msg.get("headshot"))
+                kf = bool(msg.get("knife"))
                 target = client.room.clients.get(target_id)
                 if target:
-                    await target.send({"type": "damaged", "fromId": client.id, "fromName": client.name, "damage": dmg, "headshot": hs})
+                    await target.send({"type": "damaged", "fromId": client.id, "fromName": client.name, "damage": dmg, "headshot": hs, "knife": kf})
 
             elif mtype == "killed" and client.room:
                 killer_id = msg.get("killerId")
                 hs = bool(msg.get("headshot"))
+                kf = bool(msg.get("knife"))
                 client.deaths += 1
                 killer = client.room.clients.get(killer_id)
                 if killer and killer.id != client.id:
@@ -225,6 +227,7 @@ async def handle_ws(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
                     "victimId": client.id,
                     "victimName": client.name,
                     "headshot": hs,
+                    "knife": kf,
                     "players": client.room.roster(),
                 })
                 if killer and killer.kills >= client.room.kill_limit:

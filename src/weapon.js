@@ -698,6 +698,74 @@ function createProceduralAudio() {
     dull.src.start(now, dull.offset, 0.2);
   }
 
+  function knife(isHit = false) {
+    const ac = unlock();
+    if (!ac || !masterBus) return;
+    const now = ac.currentTime;
+
+    // Blade whoosh / metallic unsheathe sweep
+    const sw = createNoiseSource(true);
+    const bp = ac.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(1.8, now);
+    bp.frequency.setValueAtTime(1200, now);
+    bp.frequency.exponentialRampToValueAtTime(4200, now + 0.14);
+    const sg = ac.createGain();
+    sg.gain.setValueAtTime(0.0001, now);
+    sg.gain.linearRampToValueAtTime(0.45, now + 0.03);
+    sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+    sw.src.connect(bp);
+    bp.connect(sg);
+    sg.connect(masterBus);
+    sw.src.start(now, sw.offset, 0.22);
+
+    // Metallic blade glint ring
+    const ring = ac.createOscillator();
+    ring.type = 'triangle';
+    ring.frequency.setValueAtTime(2400, now);
+    ring.frequency.exponentialRampToValueAtTime(3400, now + 0.09);
+    const rg = ac.createGain();
+    rg.gain.setValueAtTime(0.0001, now);
+    rg.gain.linearRampToValueAtTime(0.14, now + 0.01);
+    rg.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    ring.connect(rg);
+    rg.connect(masterBus);
+    ring.start(now);
+    ring.stop(now + 0.13);
+
+    if (isHit) {
+      // Timed heavy visceral plunge crunch + sub thud (~0.19s into lunge)
+      const tHit = now + 0.18;
+      const thud = ac.createOscillator();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(128, tHit);
+      thud.frequency.exponentialRampToValueAtTime(38, tHit + 0.16);
+      const tg = ac.createGain();
+      tg.gain.setValueAtTime(0.0001, tHit);
+      tg.gain.linearRampToValueAtTime(0.75, tHit + 0.006);
+      tg.gain.exponentialRampToValueAtTime(0.0001, tHit + 0.20);
+      thud.connect(tg);
+      tg.connect(masterBus);
+      thud.start(tHit);
+      thud.stop(tHit + 0.22);
+
+      const stab = createNoiseSource(true);
+      const lp = ac.createBiquadFilter();
+      lp.type = 'bandpass';
+      lp.Q.setValueAtTime(1.1, tHit);
+      lp.frequency.setValueAtTime(1600, tHit);
+      lp.frequency.exponentialRampToValueAtTime(320, tHit + 0.14);
+      const stg = ac.createGain();
+      stg.gain.setValueAtTime(0.0001, tHit);
+      stg.gain.linearRampToValueAtTime(0.72, tHit + 0.005);
+      stg.gain.exponentialRampToValueAtTime(0.0001, tHit + 0.16);
+      stab.src.connect(lp);
+      lp.connect(stg);
+      stg.connect(masterBus);
+      stab.src.start(tHit, stab.offset, 0.18);
+    }
+  }
+
   return {
     unlock,
     gunshot,
@@ -707,6 +775,7 @@ function createProceduralAudio() {
     reload,
     footstep,
     damaged,
+    knife,
   };
 }
 
@@ -1201,6 +1270,39 @@ export function createWeaponSystem(camera) {
   addCyl(leftHand, 0.023, 0.030, 0.235, 10, -0.085, -0.036, -0.042, matSleeve, -1.06, 0.0, -0.53);
   addCyl(leftHand, 0.024, 0.024, 0.018, 10, -0.035, 0.004, -0.116, matKnuckleGuard, -1.06, 0.0, -0.53);
 
+  // --------------------------------------------------------------------------
+  // 9B) 3D Close-Quarter Carbon-Titanium Tanto Combat Knife (Execution + Slash)
+  // --------------------------------------------------------------------------
+  const knifeRig = new THREE.Group();
+  knifeRig.name = 'TacticalCombatKnife';
+  knifeRig.visible = false;
+  group.add(knifeRig);
+
+  const knifePivot = new THREE.Group();
+  knifeRig.add(knifePivot);
+
+  // Polymer ribbed handle grip + pommel
+  addBox(knifePivot, 0.022, 0.028, 0.115, 0, 0, 0.055, matPolymer);
+  addBox(knifePivot, 0.024, 0.032, 0.014, 0, 0, 0.116, matDarkMetal); // skull-crusher pommel
+  // Tactical crossguard
+  addBox(knifePivot, 0.028, 0.046, 0.012, 0, 0.006, -0.004, matDarkMetal);
+  // Heavy carbon-spine & polished stainless tanto blade pointing along -Z
+  addBox(knifePivot, 0.006, 0.026, 0.145, 0, 0.005, -0.078, matStainless);
+  addBox(knifePivot, 0.007, 0.009, 0.135, 0, 0.015, -0.073, matDarkMetal); // dark fuller spine
+  // Sharp Tanto chisel tip
+  const tipGeo = new THREE.ConeGeometry(0.018, 0.058, 4);
+  tipGeo.rotateY(Math.PI * 0.25);
+  tipGeo.rotateX(-Math.PI * 0.5);
+  tipGeo.scale(0.24, 0.85, 1);
+  const tipMesh = new THREE.Mesh(tipGeo, matStainless);
+  tipMesh.position.set(0, 0.004, -0.175);
+  knifePivot.add(tipMesh);
+
+  // Tactical gloved knife hand + sleeve cradling the handle
+  addBox(knifePivot, 0.038, 0.044, 0.078, 0.008, -0.004, 0.052, matGlove);
+  addBox(knifePivot, 0.012, 0.032, 0.045, 0.025, 0.002, 0.046, matKnuckleGuard);
+  addCyl(knifePivot, 0.025, 0.031, 0.18, 10, 0.035, -0.03, 0.16, matSleeve, -1.25, 0.15, 0.25);
+
   // Ensure EVERY mesh in the weapon hierarchy obeys shadow & culling rules
   group.traverse((obj) => {
     if (obj.isMesh) {
@@ -1294,6 +1396,12 @@ export function createWeaponSystem(camera) {
   let muzzleFlashTimer = 0;
   const MUZZLE_FLASH_DURATION = 0.046; // ~46ms flash burst
 
+  // Combat Knife slash / execution cutscene state
+  let knifeTimer = 0;
+  let knifeDuration = 0.34;
+  let knifeIsExec = false;
+  let rifleHideOffset = 0;
+
   const _targetPos = new THREE.Vector3();
 
   // --------------------------------------------------------------------------
@@ -1324,6 +1432,13 @@ export function createWeaponSystem(camera) {
 
     // Play local M4 rifle crack
     audio.gunshot(true);
+  }
+
+  function triggerKnife(isExecution = false) {
+    knifeIsExec = Boolean(isExecution);
+    knifeDuration = knifeIsExec ? 0.56 : 0.34;
+    knifeTimer = knifeDuration;
+    audio.knife(knifeIsExec);
   }
 
   function startReloadSound() {
@@ -1479,12 +1594,55 @@ export function createWeaponSystem(camera) {
     const totalBoltSlide = Math.min(1, boltKick + reloadBoltPull);
     boltMesh.position.z = boltBaseZ + totalBoltSlide * 0.024;
 
-    // 6) Compose final weaponRig position (Hip <-> ADS + sway + sprint + recoil + reload)
+    // 5B) Close-Quarter Knife Slash / Execution Cutscene Animation
+    if (knifeTimer > 0) {
+      knifeTimer = Math.max(0, knifeTimer - safeDt);
+      const prog = clamp01(1 - knifeTimer / Math.max(0.01, knifeDuration));
+      rifleHideOffset += (1 - rifleHideOffset) * (1 - Math.exp(-26 * safeDt));
+      knifeRig.visible = true;
+
+      if (knifeIsExec) {
+        // Dramatic 0.56s two-hand Execution Plunge right into chest/throat!
+        const windUp = smoothstep(0.0, 0.24, prog);
+        const strike = smoothstep(0.24, 0.44, prog);
+        const holdOut = 1 - smoothstep(0.72, 1.0, prog);
+
+        const kx = (0.28 - 0.10 * windUp - 0.19 * strike) * holdOut + 0.34 * (1 - holdOut);
+        const ky = (-0.16 + 0.11 * windUp - 0.05 * strike) * holdOut - 0.36 * (1 - holdOut);
+        const kz = (-0.28 + 0.06 * windUp - 0.20 * strike) * holdOut;
+
+        knifeRig.position.set(kx, ky, kz);
+        knifePivot.rotation.set(
+          -0.25 + 0.65 * windUp - 1.15 * strike,
+          0.35 - 0.55 * strike,
+          0.45 + 0.55 * windUp - 1.35 * strike
+        );
+      } else {
+        // Snappy diagonal Quick-Knife Slash swipe across screen
+        const sweep = smoothstep(0.10, 0.68, prog);
+        const exit = 1 - smoothstep(0.68, 1.0, prog);
+        knifeRig.position.set(
+          0.30 - sweep * 0.58,
+          -0.14 - Math.sin(sweep * Math.PI) * 0.10 - (1 - exit) * 0.26,
+          -0.30 - Math.sin(sweep * Math.PI) * 0.14
+        );
+        knifePivot.rotation.set(
+          -0.55 + sweep * 0.4,
+          0.95 - sweep * 2.1,
+          0.90 + sweep * 1.1
+        );
+      }
+    } else {
+      knifeRig.visible = false;
+      rifleHideOffset += (0 - rifleHideOffset) * (1 - Math.exp(-18 * safeDt));
+    }
+
+    // 6) Compose final weaponRig position (Hip <-> ADS + sway + sprint + recoil + reload + knife dip)
     _targetPos.lerpVectors(HIP_POS, ADS_POS, adsFactor);
     weaponRig.position.set(
       _targetPos.x + bobX + reloadPosX - 0.042 * sprintFactor,
-      _targetPos.y + bobY + landDip + airOffset + reloadPosY - 0.028 * sprintFactor,
-      _targetPos.z + recoilZ + reloadPosZ + 0.016 * sprintFactor
+      _targetPos.y + bobY + landDip + airOffset + reloadPosY - 0.028 * sprintFactor - 0.30 * rifleHideOffset,
+      _targetPos.z + recoilZ + reloadPosZ + 0.016 * sprintFactor + 0.06 * rifleHideOffset
     );
 
     // Subtle hip resting cant lerps to exact (0,0,0) in ADS for razor-true sight alignment
@@ -1536,6 +1694,7 @@ export function createWeaponSystem(camera) {
     group,
     update,
     triggerShot,
+    triggerKnife,
     startReloadSound,
     getMuzzleWorldPos,
     setVisible,

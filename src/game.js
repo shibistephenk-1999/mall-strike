@@ -6,16 +6,21 @@ import { createWeaponSystem } from './weapon.js';
 // CONSTANTS & GAME TUNING
 // ============================================================================
 const EYE_HEIGHT = 1.62;
+const CROUCH_EYE_HEIGHT = 1.02;
 const PLAYER_RADIUS = 0.42;
 const PLAYER_HEIGHT = 1.75;
-const WALK_SPEED = 7.8;
+const CROUCH_HEIGHT = 1.15;
+const WALK_SPEED = 8.8;
 const SPRINT_SPEED = 11.2;
 const ADS_SPEED = 5.2;
+const CROUCH_SPEED = 4.2;
+const CROUCH_ADS_SPEED = 3.2;
 const JUMP_VEL = 7.4;
 const GRAVITY = -20.0;
 
 const FOV_HIP = 78;
 const FOV_ADS = 54;
+const FOV_KNIFE_EXEC = 61;
 const FIRE_INTERVAL = 0.08; // 750 RPM
 const MAG_SIZE = 30;
 const RELOAD_TIME = 1.35;
@@ -23,6 +28,9 @@ const RELOAD_TIME = 1.35;
 const DMG_HEAD = 100; // Instant 1-tap headshot
 const DMG_BODY = 34;  // 3-shot kill
 const DMG_LIMB = 25;  // 4-shot kill
+const KNIFE_EXEC_RANGE = 2.65;
+const KNIFE_SLASH_RANGE = 2.05;
+const KNIFE_EXEC_DUR = 0.56;
 
 const RESPAWN_TIME = 1.2;
 const DUMMY_RESPAWN_TIME = 0.45;
@@ -69,6 +77,8 @@ const DOM = {
 
   crosshair: $('crosshair'),
   hitmarker: $('hitmarker'),
+  knifePrompt: $('knife-prompt'),
+  knifeTarget: $('knife-target'),
   damageFlash: $('damage-flash'),
   killBanner: $('kill-banner'),
 
@@ -398,6 +408,21 @@ function resolveCollisions(pos, radius, height) {
   }
 }
 
+function canStandUp(pos) {
+  if (!currentMap) return true;
+  const cols = currentMap.colliders;
+  for (let i = 0; i < cols.length; i++) {
+    const b = cols[i];
+    if (b.maxY <= pos.y + CROUCH_HEIGHT + 0.05 || b.minY >= pos.y + PLAYER_HEIGHT) continue;
+    const cx = clamp(pos.x, b.minX, b.maxX);
+    const cz = clamp(pos.z, b.minZ, b.maxZ);
+    const dx = pos.x - cx;
+    const dz = pos.z - cz;
+    if (dx * dx + dz * dz < PLAYER_RADIUS * PLAYER_RADIUS) return false;
+  }
+  return true;
+}
+
 function loadMap(mapType) {
   if (currentMap && currentMap.group) {
     scene.remove(currentMap.group);
@@ -623,6 +648,7 @@ function createAvatarMesh(colorHex, name, entityType, entityId) {
   let lastDrawnHp = -1;
   let lastDrawnName = '';
   let flashTimer = 0;
+  let crouchVisual = 0;
   let stridePhase = Math.random() * Math.PI * 2;
 
   function drawPlate(hp, displayName) {
@@ -680,7 +706,7 @@ function createAvatarMesh(colorHex, name, entityType, entityId) {
         m.emissiveIntensity = isHeadshot ? 0.9 : 0.45;
       }
     },
-    animate(dt, speed, alive, deathTime) {
+    animate(dt, speed, alive, deathTime, crouched = false) {
       if (flashTimer > 0) {
         flashTimer -= dt;
         if (flashTimer <= 0) {
@@ -693,11 +719,16 @@ function createAvatarMesh(colorHex, name, entityType, entityId) {
 
       if (!alive) {
         plateSprite.visible = false;
+        bodyRoot.scale.y = 1.0;
         const fall = clamp(deathTime * 5.5, 0, 1);
         bodyRoot.rotation.x = lerp(0, Math.PI * 0.48, fall);
         bodyRoot.position.y = lerp(0, 0.16, fall);
         return;
       }
+
+      crouchVisual = lerp(crouchVisual, crouched ? 1 : 0, Math.min(1, dt * 14));
+      bodyRoot.scale.y = lerp(1.0, 0.66, crouchVisual);
+      plateSprite.position.y = lerp(2.06, 1.48, crouchVisual);
 
       plateSprite.visible = true;
       bodyRoot.rotation.x = 0;
@@ -901,6 +932,8 @@ const player = {
   yaw: 0,
   pitch: 0,
   grounded: true,
+  crouching: false,
+  crouchBlend: 0,
   hp: 100,
   alive: true,
   respawnTimer: 0,
@@ -911,6 +944,11 @@ const player = {
   reloading: false,
   reloadTimer: 0,
   fireCooldown: 0,
+
+  // Close-quarters Knife Execution Cutscene & Slash state
+  knifeCooldown: 0,
+  knifeExec: null,
+  nearKnifeTarget: null,
 
   // Recoil & crosshair dynamics
   burstCount: 0,
@@ -994,14 +1032,18 @@ function triggerDamageFlash(intensity = 0.85) {
   DOM.damageFlash.style.opacity = damageFlashAlpha.toFixed(2);
 }
 
-function pushKillfeed(killerName, victimName, isHeadshot, customText = null) {
+function pushKillfeed(killerName, victimName, isHeadshot, customText = null, isKnife = false) {
   const row = document.createElement('div');
-  row.className = 'kf-row' + (isHeadshot ? ' hs' : '');
+  row.className = 'kf-row' + (isKnife ? ' knife' : isHeadshot ? ' hs' : '');
   if (customText) {
     row.textContent = customText;
   } else {
-    const hsTag = isHeadshot ? '<span class="kf-hs">[HEADSHOT]</span>' : ' <span style="color:#94a3b8">eliminated</span> ';
-    row.innerHTML = `${escapeHtml(killerName)}${hsTag}${escapeHtml(victimName)}`;
+    const tag = isKnife
+      ? '<span class="kf-knife">[KNIFE]</span>'
+      : isHeadshot
+      ? '<span class="kf-hs">[HEADSHOT]</span>'
+      : ' <span style="color:#94a3b8">eliminated</span> ';
+    row.innerHTML = `${escapeHtml(killerName)}${tag}${escapeHtml(victimName)}`;
   }
   DOM.hudKillfeed.appendChild(row);
   while (DOM.hudKillfeed.children.length > 5) {
@@ -1046,6 +1088,12 @@ function buildLeaderboardRows() {
   return list;
 }
 
+function formatKdr(kills, deaths) {
+  const k = Number(kills) || 0;
+  const d = Number(deaths) || 0;
+  return (d > 0 ? k / d : k).toFixed(2);
+}
+
 function renderScoreboard() {
   const rows = buildLeaderboardRows();
   DOM.sbBody.innerHTML = rows
@@ -1056,6 +1104,7 @@ function renderScoreboard() {
         `<td><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${escapeHtml(r.color)};margin-right:7px;"></span>${escapeHtml(r.name)}</td>` +
         `<td>${r.kills}</td>` +
         `<td>${r.deaths}</td>` +
+        `<td style="color:#00e5ff;font-weight:700">${formatKdr(r.kills, r.deaths)}</td>` +
         `</tr>`
     )
     .join('');
@@ -1112,6 +1161,8 @@ function spawnLocalPlayer(firstSpawn = false) {
   player.pos.set(sp.x, sp.y, sp.z);
   player.vel.set(0, 0, 0);
   player.grounded = true;
+  player.crouching = false;
+  player.crouchBlend = 0;
   player.hp = 100;
   player.alive = true;
   player.respawnTimer = 0;
@@ -1119,9 +1170,13 @@ function spawnLocalPlayer(firstSpawn = false) {
   player.reloading = false;
   player.reloadTimer = 0;
   player.fireCooldown = 0;
+  player.knifeCooldown = 0;
+  player.knifeExec = null;
+  player.nearKnifeTarget = null;
   player.burstCount = 0;
   player.recoilRecoverPitch = 0;
   player.crosshairBloom = 0;
+  if (DOM.knifePrompt) DOM.knifePrompt.classList.add('hidden');
 
   if (sp.yaw !== null && sp.yaw !== undefined) {
     player.yaw = sp.yaw;
@@ -1142,10 +1197,14 @@ function killLocalPlayer(killerName, isHeadshot) {
   if (!player.alive || matchEnded) return;
   player.alive = false;
   player.hp = 0;
+  player.crouching = false;
+  player.knifeExec = null;
+  player.nearKnifeTarget = null;
   player.respawnTimer = RESPAWN_TIME;
   player.reloading = false;
   mouseDownL = false;
   mouseDownR = false;
+  if (DOM.knifePrompt) DOM.knifePrompt.classList.add('hidden');
   updateHudHp();
   updateHudAmmo();
 
@@ -1353,11 +1412,11 @@ function hasLineOfSight(fromPos, toPos) {
   return hits.length === 0;
 }
 
-function damageBot(bot, dmg, isHeadshot, killerEntity) {
+function damageBot(bot, dmg, isHeadshot, killerEntity, isKnife = false) {
   if (!bot.alive || matchEnded) return;
   bot.hp = Math.max(0, bot.hp - dmg);
   bot.avatar.setHp(bot.hp);
-  bot.avatar.flashHit(isHeadshot);
+  bot.avatar.flashHit(isHeadshot || isKnife);
 
   // Alert bot to attacker if still alive
   if (bot.hp > 0 && killerEntity && killerEntity.alive) {
@@ -1375,8 +1434,11 @@ function damageBot(bot, dmg, isHeadshot, killerEntity) {
   if (killerEntity === player) {
     player.kills++;
     updateHudScore();
-    pushKillfeed(player.name, bot.name, isHeadshot);
-    if (isHeadshot) {
+    pushKillfeed(player.name, bot.name, isHeadshot, null, isKnife);
+    if (isKnife) {
+      weapon.audio?.kill?.();
+      triggerKillBanner('KNIFE TAKEDOWN +1', true);
+    } else if (isHeadshot) {
       triggerKillBanner('HEADSHOT +1', true);
     } else {
       weapon.audio?.kill?.();
@@ -1387,7 +1449,7 @@ function damageBot(bot, dmg, isHeadshot, killerEntity) {
     }
   } else if (killerEntity) {
     killerEntity.kills++;
-    pushKillfeed(killerEntity.name, bot.name, isHeadshot);
+    pushKillfeed(killerEntity.name, bot.name, isHeadshot, null, isKnife);
     if (killerEntity.kills >= killLimit) {
       endLocalMatch(killerEntity.name);
     }
@@ -1624,7 +1686,7 @@ function endLocalMatch(winnerName) {
   const rows = buildLeaderboardRows();
   DOM.goTable.innerHTML =
     `<table style="width:100%;border-collapse:collapse;font-size:14px;">` +
-    `<thead><tr><th style="text-align:left;padding:6px 10px;color:#94a3b8">#</th><th style="text-align:left;padding:6px 10px;color:#94a3b8">OPERATOR</th><th style="text-align:left;padding:6px 10px;color:#94a3b8">KILLS</th><th style="text-align:left;padding:6px 10px;color:#94a3b8">DEATHS</th></tr></thead><tbody>` +
+    `<thead><tr><th style="text-align:left;padding:6px 10px;color:#94a3b8">#</th><th style="text-align:left;padding:6px 10px;color:#94a3b8">OPERATOR</th><th style="text-align:left;padding:6px 10px;color:#94a3b8">KILLS</th><th style="text-align:left;padding:6px 10px;color:#94a3b8">DEATHS</th><th style="text-align:left;padding:6px 10px;color:#94a3b8">KDR</th></tr></thead><tbody>` +
     rows
       .map(
         (r, i) =>
@@ -1633,6 +1695,7 @@ function endLocalMatch(winnerName) {
           `<td style="padding:7px 10px;border-bottom:1px solid rgba(255,255,255,0.1)">${escapeHtml(r.name)}</td>` +
           `<td style="padding:7px 10px;border-bottom:1px solid rgba(255,255,255,0.1)">${r.kills}</td>` +
           `<td style="padding:7px 10px;border-bottom:1px solid rgba(255,255,255,0.1)">${r.deaths}</td>` +
+          `<td style="padding:7px 10px;border-bottom:1px solid rgba(255,255,255,0.1);color:#00e5ff;font-weight:700">${formatKdr(r.kills, r.deaths)}</td>` +
           `</tr>`
       )
       .join('') +
@@ -1644,8 +1707,106 @@ function endLocalMatch(winnerName) {
 // ============================================================================
 // WEAPON FIRING, HITSCAN RAYCASTING & RECOIL
 // ============================================================================
+function findNearestKnifeTarget(maxRange = KNIFE_EXEC_RANGE) {
+  if (!player.alive || matchEnded) return null;
+  const fwdX = -Math.sin(player.yaw);
+  const fwdZ = -Math.cos(player.yaw);
+  const candidates = [];
+  if (gameMode === 'training') {
+    for (const d of trainingDummies) {
+      if (d.alive) candidates.push({ type: 'dummy', ref: d, id: d.id, name: d.name, pos: d.avatar.root.position });
+    }
+  } else if (gameMode === 'ffa') {
+    for (const b of bots) {
+      if (b.alive) candidates.push({ type: 'bot', ref: b, id: b.id, name: b.name, pos: b.pos });
+    }
+  } else if (gameMode === 'mp') {
+    for (const rp of remotePlayers.values()) {
+      if (rp.alive && rp.initialized) candidates.push({ type: 'remote', ref: rp, id: rp.id, name: rp.name, pos: rp.pos });
+    }
+  }
+  let best = null;
+  let bestDist = maxRange;
+  for (const c of candidates) {
+    const dx = c.pos.x - player.pos.x;
+    const dy = c.pos.y - player.pos.y;
+    const dz = c.pos.z - player.pos.z;
+    if (Math.abs(dy) > 1.45) continue;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= bestDist && dist > 0.05) {
+      const dot = (dx / dist) * fwdX + (dz / dist) * fwdZ;
+      if (dot >= 0.42 && (dist < 1.35 || hasLineOfSight(player.pos, c.pos))) {
+        bestDist = dist;
+        best = { ...c, dist };
+      }
+    }
+  }
+  return best;
+}
+
+function strikeKnifeTarget(target) {
+  if (!target || !target.ref || !target.ref.alive) return;
+  const tp = target.type === 'dummy' ? target.ref.avatar.root.position : target.ref.pos;
+  const impactPt = new THREE.Vector3(tp.x, tp.y + 1.25, tp.z);
+  spawnSparks(impactPt, null, true, true);
+  triggerHitmarker(true);
+  triggerDamageFlash(0.28); // subtle adrenaline camera impact flash
+
+  if (target.type === 'dummy') {
+    const d = target.ref;
+    trainingStats.hits++;
+    trainingStats.headshots++;
+    d.hp = 0;
+    d.alive = false;
+    d.deathTime = 0;
+    d.respawnTimer = DUMMY_RESPAWN_TIME;
+    trainingStats.streak++;
+    player.kills++;
+    updateHudScore();
+    weapon.audio?.kill?.();
+    triggerKillBanner('KNIFE TAKEDOWN +1', true);
+    updateTrainingHud();
+  } else if (target.type === 'bot') {
+    damageBot(target.ref, 100, false, player, true);
+  } else if (target.type === 'remote') {
+    target.ref.avatar.flashHit(true);
+    wsSend({ type: 'hit', targetId: target.id, damage: 100, headshot: false, knife: true });
+    weapon.audio?.kill?.();
+    triggerKillBanner('KNIFE TAKEDOWN +1', true);
+  }
+}
+
+function startKnifeAction() {
+  if (!pointerLocked || !player.alive || player.knifeExec || player.knifeCooldown > 0 || matchEnded) return;
+  const target = findNearestKnifeTarget(KNIFE_EXEC_RANGE);
+  if (target) {
+    // Launch Cinematic Close-Quarters Knife Takedown Cutscene!
+    player.reloading = false;
+    player.reloadTimer = 0;
+    mouseDownL = false;
+    mouseDownR = false;
+    player.knifeCooldown = 0.68;
+    player.knifeExec = {
+      target,
+      timer: KNIFE_EXEC_DUR,
+      struck: false,
+    };
+    weapon.triggerKnife?.(true);
+    updateHudAmmo();
+    if (DOM.knifePrompt) DOM.knifePrompt.classList.add('hidden');
+  } else {
+    // Quick First-Person Tactical Knife Slash
+    player.knifeCooldown = 0.42;
+    weapon.triggerKnife?.(false);
+    const slashTarget = findNearestKnifeTarget(KNIFE_SLASH_RANGE);
+    if (slashTarget) {
+      strikeKnifeTarget(slashTarget);
+    }
+  }
+}
+
 function startReload() {
-  if (player.reloading || player.ammo >= MAG_SIZE || !player.alive) return;
+  if (player.reloading || player.ammo >= MAG_SIZE || !player.alive || player.knifeExec) return;
   player.reloading = true;
   player.reloadTimer = RELOAD_TIME;
   weapon.startReloadSound?.();
@@ -1817,16 +1978,17 @@ function fireLocalWeapon() {
     });
   }
 
-  // Simple, Predictable Recoil Kick!
+  // Simple, Predictable Recoil Kick (tightens by 25% when crouched!)
   const isAds = mouseDownR && !player.reloading;
-  const pitchKick = isAds ? 0.0085 : 0.0115;
-  const yawKick = Math.sin(player.burstCount * 1.1) * (isAds ? 0.0015 : 0.0022);
+  const crouchMult = player.crouching ? 0.75 : 1.0;
+  const pitchKick = (isAds ? 0.0085 : 0.0115) * crouchMult;
+  const yawKick = Math.sin(player.burstCount * 1.1) * (isAds ? 0.0015 : 0.0022) * crouchMult;
   player.burstCount++;
   player.pitch = clamp(player.pitch + pitchKick, -1.48, 1.48);
   player.yaw += yawKick;
   player.recoilRecoverPitch = Math.min(0.18, player.recoilRecoverPitch + pitchKick);
   player.timeSinceShot = 0;
-  player.crosshairBloom = Math.min(isAds ? 5.5 : 14.5, player.crosshairBloom + (isAds ? 1.4 : 2.9));
+  player.crosshairBloom = Math.min(isAds ? 5.5 : 14.5, player.crosshairBloom + (isAds ? 1.4 : 2.9) * crouchMult);
 
   // Auto-reload on empty mag
   if (player.ammo <= 0) {
@@ -1880,6 +2042,7 @@ function ensureRemotePlayer(pInfo) {
       pitch: 0,
       hp: 100,
       alive: true,
+      crouching: false,
       deathTime: 0,
       initialized: false,
       avatar,
@@ -1995,6 +2158,7 @@ function connectAndSendRoom(actionPayload) {
           rp.targetYaw = Number(msg.yaw) || 0;
         }
         rp.pitch = Number(msg.pitch) || 0;
+        rp.crouching = Boolean(msg.crouch);
         const wasAlive = rp.alive;
         rp.alive = msg.alive !== false;
         if (wasAlive && !rp.alive) rp.deathTime = 0;
@@ -2027,12 +2191,17 @@ function connectAndSendRoom(actionPayload) {
         weapon.audio?.damaged?.();
         if (player.hp <= 0) {
           const killerName = msg.fromName || 'Operator';
+          const isKnife = Boolean(msg.knife);
           killLocalPlayer(killerName, !!msg.headshot);
+          if (isKnife) {
+            DOM.respawnKiller.textContent = `KNIFED BY ${killerName.toUpperCase()}`;
+          }
           wsSend({
             type: 'killed',
             killerId: msg.fromId,
             killerName,
             headshot: !!msg.headshot,
+            knife: isKnife,
           });
         }
         break;
@@ -2040,9 +2209,12 @@ function connectAndSendRoom(actionPayload) {
 
       case 'killFeed': {
         syncRemoteRoster(msg.players);
-        pushKillfeed(msg.killerName || 'Operator', msg.victimName || 'Operator', !!msg.headshot);
+        pushKillfeed(msg.killerName || 'Operator', msg.victimName || 'Operator', !!msg.headshot, null, !!msg.knife);
         if (msg.killerId === myNetId) {
-          if (msg.headshot) {
+          if (msg.knife) {
+            weapon.audio?.kill?.();
+            triggerKillBanner('KNIFE TAKEDOWN +1', true);
+          } else if (msg.headshot) {
             triggerKillBanner('HEADSHOT +1', true);
           } else {
             weapon.audio?.kill?.();
@@ -2075,7 +2247,7 @@ function updateRemotePlayers(dt) {
     if (!rp.alive) rp.deathTime += dt;
     rp.avatar.root.position.copy(rp.pos);
     rp.avatar.root.rotation.y = rp.yaw;
-    rp.avatar.animate(dt, speed, rp.alive, rp.deathTime);
+    rp.avatar.animate(dt, speed, rp.alive, rp.deathTime, rp.crouching);
   }
 
   // Send local state at 20 Hz
@@ -2090,6 +2262,7 @@ function updateRemotePlayers(dt) {
       yaw: +player.yaw.toFixed(3),
       pitch: +player.pitch.toFixed(3),
       hp: Math.round(player.hp),
+      crouch: player.crouching ? 1 : 0,
       alive: player.alive,
     });
   }
@@ -2234,6 +2407,50 @@ function updatePlayer(dt) {
     }
   }
 
+  // Close-Quarter Knife Execution Cutscene Mode OR Standard Auto-Sprint / Shift Crouch Movement
+  if (player.knifeCooldown > 0) player.knifeCooldown -= dt;
+
+  if (player.knifeExec) {
+    const ex = player.knifeExec;
+    ex.timer -= dt;
+    const tRef = ex.target?.ref;
+    const tp = ex.target?.type === 'dummy' ? tRef?.avatar?.root?.position : tRef?.pos;
+    if (tp && tRef && tRef.alive) {
+      // Smoothly lunge into stab distance while locking camera onto victim chest
+      const dx = tp.x - player.pos.x;
+      const dz = tp.z - player.pos.z;
+      const d = Math.hypot(dx, dz) || 0.001;
+      if (d > 1.12) {
+        const step = Math.min(d - 1.12, 7.5 * dt);
+        player.pos.x += (dx / d) * step;
+        player.pos.z += (dz / d) * step;
+        resolveCollisions(player.pos, PLAYER_RADIUS, PLAYER_HEIGHT);
+      }
+      const aimYaw = Math.atan2(-dx, -dz);
+      const aimPitch = Math.atan2((tp.y + 1.28) - (player.pos.y + EYE_HEIGHT), Math.max(0.5, d));
+      player.yaw = lerpAngle(player.yaw, aimYaw, 1 - Math.exp(-18 * dt));
+      player.pitch = lerp(player.pitch, clamp(aimPitch, -1.1, 1.1), 1 - Math.exp(-18 * dt));
+    }
+    if (!ex.struck && ex.timer <= KNIFE_EXEC_DUR - 0.21) {
+      ex.struck = true;
+      strikeKnifeTarget(ex.target);
+    }
+    player.crouchBlend = lerp(player.crouchBlend, 0, 1 - Math.exp(-14 * dt));
+    player.crouching = false;
+    camera.position.set(player.pos.x, player.pos.y + lerp(EYE_HEIGHT, CROUCH_EYE_HEIGHT, player.crouchBlend), player.pos.z);
+    camera.rotation.set(player.pitch, player.yaw, 0);
+    // Dramatic close-up FOV punch during the stab plunge
+    const execTargetFov = ex.timer > 0.14 ? FOV_KNIFE_EXEC : FOV_HIP;
+    player.currentFov = lerp(player.currentFov, execTargetFov, 1 - Math.exp(-18 * dt));
+    camera.fov = player.currentFov;
+    camera.updateProjectionMatrix();
+    weapon.update(dt, { moving: false, speed: 0, sprinting: false, ads: false, grounded: player.grounded, reloading: false, reloadProgress: 0, firing: false });
+    if (ex.timer <= 0) {
+      player.knifeExec = null;
+    }
+    return;
+  }
+
   // Fire cooldown & Full-Auto LMB
   if (player.fireCooldown > 0) {
     player.fireCooldown -= dt;
@@ -2253,9 +2470,17 @@ function updatePlayer(dt) {
     player.burstCount = 0;
   }
 
-  // Movement Input
+  // Movement Input: Shift / C = Hold-to-Crouch (slower), W = Always Auto-Sprint!
   const isAds = pointerLocked && mouseDownR && !player.reloading;
-  const isSprinting = pointerLocked && (keys.ShiftLeft || keys.ShiftRight) && !isAds && keys.KeyW;
+  const wantCrouch = pointerLocked && Boolean(keys.ShiftLeft || keys.ShiftRight || keys.KeyC);
+  if (wantCrouch) {
+    player.crouching = true;
+  } else if (player.crouching && canStandUp(player.pos)) {
+    player.crouching = false;
+  }
+  player.crouchBlend = lerp(player.crouchBlend, player.crouching ? 1 : 0, 1 - Math.exp(-15 * dt));
+
+  const isSprinting = pointerLocked && !isAds && !player.crouching && keys.KeyW;
 
   let wishX = 0;
   let wishZ = 0;
@@ -2267,7 +2492,14 @@ function updatePlayer(dt) {
   }
 
   const wishLen = Math.hypot(wishX, wishZ);
-  let targetSpeed = isAds ? ADS_SPEED : isSprinting ? SPRINT_SPEED : WALK_SPEED;
+  let targetSpeed;
+  if (player.crouching) {
+    targetSpeed = isAds ? CROUCH_ADS_SPEED : CROUCH_SPEED;
+  } else if (isAds) {
+    targetSpeed = ADS_SPEED;
+  } else {
+    targetSpeed = keys.KeyW ? SPRINT_SPEED : WALK_SPEED;
+  }
   let vx = 0;
   let vz = 0;
 
@@ -2288,8 +2520,9 @@ function updatePlayer(dt) {
   player.vel.x = lerp(player.vel.x, vx, blend);
   player.vel.z = lerp(player.vel.z, vz, blend);
 
-  // Jump
+  // Jump (standing up automatically if crouched and room overhead)
   if (pointerLocked && keys.Space && player.grounded) {
+    if (player.crouching && canStandUp(player.pos)) player.crouching = false;
     player.vel.y = JUMP_VEL;
     player.grounded = false;
   }
@@ -2317,12 +2550,13 @@ function updatePlayer(dt) {
     player.grounded = false;
   }
 
-  // AABB Cylinder/Box Wall Collision
-  resolveCollisions(player.pos, PLAYER_RADIUS, PLAYER_HEIGHT);
+  // Dynamic Crouch / Stand AABB Cylinder Collision
+  const curHeight = lerp(PLAYER_HEIGHT, CROUCH_HEIGHT, player.crouchBlend);
+  resolveCollisions(player.pos, PLAYER_RADIUS, curHeight);
 
-  // Footstep Audio
+  // Silent footsteps while crouched; rhythmic sprint steps while standing
   const horizSpeed = Math.hypot(player.vel.x, player.vel.z);
-  if (player.grounded && horizSpeed > 1.4) {
+  if (player.grounded && horizSpeed > 1.4 && !player.crouching) {
     player.strideDist += horizSpeed * dt;
     const stepLen = isSprinting ? 2.55 : 2.1;
     if (player.strideDist >= stepLen) {
@@ -2333,8 +2567,9 @@ function updatePlayer(dt) {
     player.strideDist = 0;
   }
 
-  // Camera Position, Rotation & Smooth ADS FOV Lerp
-  camera.position.set(player.pos.x, player.pos.y + EYE_HEIGHT, player.pos.z);
+  // Smooth Crouched/Standing Eye Camera Position, Rotation & ADS FOV Lerp
+  const curEye = lerp(EYE_HEIGHT, CROUCH_EYE_HEIGHT, player.crouchBlend);
+  camera.position.set(player.pos.x, player.pos.y + curEye, player.pos.z);
   camera.rotation.set(player.pitch, player.yaw, 0);
 
   const targetFov = isAds ? FOV_ADS : FOV_HIP;
@@ -2344,22 +2579,38 @@ function updatePlayer(dt) {
     camera.updateProjectionMatrix();
   }
 
-  // Dynamic Crosshair Spread
+  // Dynamic Crosshair Spread (visibly tightens when crouched!)
   player.crosshairBloom = Math.max(0, player.crosshairBloom - dt * 24);
+  const crouchSpreadMult = player.crouching ? 0.68 : 1.0;
   const targetSpread =
-    (isAds ? 2.0 : 6.0) +
-    horizSpeed * (isAds ? 0.2 : 0.72) +
-    (player.grounded ? 0 : 7.5) +
+    ((isAds ? 2.0 : 6.0) +
+      horizSpeed * (isAds ? 0.2 : 0.65) +
+      (player.grounded ? 0 : 7.5)) * crouchSpreadMult +
     player.crosshairBloom;
   player.currentSpread = lerp(player.currentSpread, targetSpread, 1 - Math.exp(-18 * dt));
   DOM.crosshair.style.setProperty('--spread', `${player.currentSpread.toFixed(1)}px`);
 
-  // Update 1st-Person AR-15 Viewmodel
+  // Close-Quarter Knife Takedown Prompt check
+  if (pointerLocked && player.knifeCooldown <= 0) {
+    player.nearKnifeTarget = findNearestKnifeTarget(KNIFE_EXEC_RANGE);
+  } else {
+    player.nearKnifeTarget = null;
+  }
+  if (DOM.knifePrompt) {
+    if (player.nearKnifeTarget) {
+      if (DOM.knifeTarget) DOM.knifeTarget.textContent = player.nearKnifeTarget.name.toUpperCase();
+      DOM.knifePrompt.classList.remove('hidden');
+    } else {
+      DOM.knifePrompt.classList.add('hidden');
+    }
+  }
+
+  // Update 1st-Person AR-15 Viewmodel (never cant sideways while firing!)
   const reloadProgress = player.reloading ? clamp(1 - player.reloadTimer / RELOAD_TIME, 0, 1) : 0;
   weapon.update(dt, {
     moving: horizSpeed > 0.5 && player.grounded,
     speed: horizSpeed,
-    sprinting: isSprinting && horizSpeed > 2.0,
+    sprinting: isSprinting && horizSpeed > 2.0 && !mouseDownL,
     ads: isAds,
     grounded: player.grounded,
     reloading: player.reloading,
@@ -2511,7 +2762,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 
 document.addEventListener('mousemove', (e) => {
-  if (!pointerLocked || gameMode === 'menu' || matchEnded || !player.alive) return;
+  if (!pointerLocked || gameMode === 'menu' || matchEnded || !player.alive || player.knifeExec) return;
   // Guard against spurious first-frame pointer-lock spikes
   if (Math.abs(e.movementX) > 320 || Math.abs(e.movementY) > 320) return;
 
@@ -2560,6 +2811,9 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code === 'KeyR' && pointerLocked && !matchEnded) {
     startReload();
+  }
+  if ((e.code === 'KeyE' || e.code === 'KeyV') && !e.repeat && pointerLocked && !matchEnded) {
+    startKnifeAction();
   }
 });
 
