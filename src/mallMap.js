@@ -1178,7 +1178,7 @@ export function buildMallMap(scene) {
     { x: 13.5, z: 0, w: 0.14, d: 26.1 },
   ];
   for (const r of railingDefs) {
-    addBox(group, shootables, colliders, {
+    const glassMesh = addBox(group, shootables, colliders, {
       x: r.x,
       y: 4.475,
       z: r.z,
@@ -1192,6 +1192,7 @@ export function buildMallMap(scene) {
       receiveShadow: false,
       colliderMaxY: 4.82,
     });
+    glassMesh.userData.isGlassWindow = true;
   }
 
   // ---- 7. 2 WIDE WALKABLE ESCALATOR RAMPS (y = 0 -> y = 4.0) ----
@@ -1235,6 +1236,7 @@ export function buildMallMap(scene) {
       );
       rail.position.set(sideX, railCenterY, cz);
       rail.rotation.x = rotX;
+      rail.userData.isGlassWindow = true;
       group.add(rail);
       shootables.push(rail);
     }

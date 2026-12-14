@@ -32,6 +32,7 @@ const RESPAWN_TIME = 1.2;
 const DUMMY_RESPAWN_TIME = 0.45;
 const MAX_DECALS = 120;
 const NET_STATE_INTERVAL = 0.05; // 20 Hz
+const AIM_ASSIST_STRENGTH = 0.40; // Fixed 40% — cannot be raised past 40%
 
 const BOT_CALLSIGNS = ['VIPER', 'REAPER', 'FROST', 'BLAZE', 'SPECTRE', 'KOBRA', 'HAWK', 'NOVA'];
 const BOT_COLORS = ['#ef4444', '#f97316', '#a855f7', '#ec4899', '#eab308', '#14b8a6', '#f43f5e', '#84cc16'];
@@ -52,8 +53,6 @@ const DOM = {
   inpColor: $('inp-color'),
   inpSens: $('inp-sens'),
   sensVal: $('sens-val'),
-  inpAimAssist: $('inp-aim-assist'),
-  aimAssistVal: $('aim-assist-val'),
   inpBots: $('inp-bots'),
   botsVal: $('bots-val'),
   inpMpBots: $('inp-mp-bots'),
@@ -822,9 +821,9 @@ function spawnTracer(start, end, isHeadshot = false, isEnemy = false) {
   activeTracers.push({ mesh, mat, life: 0.075, maxLife: 0.075 });
 }
 
-function spawnSparks(point, normal, isFlesh = false, isHeadshot = false) {
+function spawnSparks(point, normal, isFlesh = false, isHeadshot = false, overrideColor = null) {
   const count = isHeadshot ? 7 : 4;
-  const baseColor = isHeadshot ? 0xff2233 : isFlesh ? 0xf87171 : 0xfacc15;
+  const baseColor = overrideColor ?? (isHeadshot ? 0xff2233 : isFlesh ? 0xf87171 : 0xfacc15);
   for (let i = 0; i < count; i++) {
     const mat = new THREE.MeshBasicMaterial({ color: baseColor, transparent: true, opacity: 1 });
     const mesh = new THREE.Mesh(sparkGeo, mat);
@@ -1039,7 +1038,7 @@ function triggerDamageFlash(intensity = 0.85) {
   DOM.damageFlash.style.opacity = damageFlashAlpha.toFixed(2);
 }
 
-function pushKillfeed(killerName, victimName, isHeadshot, customText = null, isKnife = false) {
+function pushKillfeed(killerName, victimName, isHeadshot, customText = null, isKnife = false, isWallbang = false) {
   const row = document.createElement('div');
   row.className = 'kf-row' + (isKnife ? ' knife' : isHeadshot ? ' hs' : '');
   if (customText) {
@@ -1047,6 +1046,10 @@ function pushKillfeed(killerName, victimName, isHeadshot, customText = null, isK
   } else {
     const tag = isKnife
       ? '<span class="kf-knife">[KNIFE]</span>'
+      : isWallbang && isHeadshot
+      ? '<span class="kf-hs">[WALLBANG HS]</span>'
+      : isWallbang
+      ? '<span style="color:#38bdf8;font-weight:900;margin:0 5px;">[WALLBANG]</span>'
       : isHeadshot
       ? '<span class="kf-hs">[HEADSHOT]</span>'
       : ' <span style="color:#94a3b8">eliminated</span> ';
@@ -1431,10 +1434,14 @@ function hasLineOfSight(fromPos, toPos) {
   _botRaycaster.near = 0.1;
   _botRaycaster.far = dist - 0.15;
   const hits = _botRaycaster.intersectObjects(currentMap.shootables, false);
-  return hits.length === 0;
+  for (let i = 0; i < hits.length; i++) {
+    // Glass windows are see-through & wallbangable; solid walls still block LOS
+    if (!hits[i].object?.userData?.isGlassWindow) return false;
+  }
+  return true;
 }
 
-function damageBot(bot, dmg, isHeadshot, killerEntity, isKnife = false) {
+function damageBot(bot, dmg, isHeadshot, killerEntity, isKnife = false, isWallbang = false) {
   if (!bot.alive || matchEnded) return;
   bot.hp = Math.max(0, bot.hp - dmg);
   bot.avatar.setHp(bot.hp);
@@ -1485,10 +1492,13 @@ function damageBot(bot, dmg, isHeadshot, killerEntity, isKnife = false) {
   if (killerEntity === player) {
     player.kills++;
     updateHudScore();
-    pushKillfeed(player.name, bot.name, isHeadshot, null, isKnife);
+    pushKillfeed(player.name, bot.name, isHeadshot, null, isKnife, isWallbang);
     if (isKnife) {
       weapon.audio?.kill?.();
       triggerKillBanner('KNIFE TAKEDOWN +1', true);
+    } else if (isWallbang) {
+      if (!isHeadshot) weapon.audio?.kill?.();
+      triggerKillBanner(isHeadshot ? 'WINDOW WALLBANG HS +1' : 'WINDOW WALLBANG +1', isHeadshot);
     } else if (isHeadshot) {
       triggerKillBanner('HEADSHOT +1', true);
     } else {
@@ -1962,11 +1972,30 @@ function fireLocalWeapon() {
 
   const hits = _raycaster.intersectObjects(targets, false);
   let closest = null;
+  let wallbangWindows = 0;
+  const glassHits = [];
   for (let i = 0; i < hits.length; i++) {
-    if (hits[i].distance > 0.06) {
-      closest = hits[i];
-      break;
+    const h = hits[i];
+    if (h.distance <= 0.06) continue;
+    // Bullets wallbang straight through glass windows only (never through solid walls/pillars!)
+    if (h.object?.userData?.isGlassWindow) {
+      const prev = glassHits[glassHits.length - 1];
+      if (!prev || h.distance - prev.distance > 0.25) {
+        glassHits.push(h);
+        wallbangWindows++;
+      }
+      continue;
     }
+    closest = h;
+    break;
+  }
+
+  for (let i = 0; i < glassHits.length; i++) {
+    const gh = glassHits[i];
+    const gNormal = gh.face
+      ? gh.face.normal.clone().transformDirection(gh.object.matrixWorld).normalize()
+      : _raycaster.ray.direction.clone().negate();
+    spawnSparks(gh.point, gNormal, false, false, 0xbae6fd);
   }
 
   // Determine muzzle world pos safely
@@ -2019,7 +2048,10 @@ function fireLocalWeapon() {
       const eType = obj.userData.entityType;
       const eId = obj.userData.entityId;
       isHeadshotHit = hb === 'head';
-      const dmg = isHeadshotHit ? DMG_HEAD : hb === 'body' ? DMG_BODY : DMG_LIMB;
+      const baseDmg = isHeadshotHit ? DMG_HEAD : hb === 'body' ? DMG_BODY : DMG_LIMB;
+      const dmg = wallbangWindows > 0 && !isHeadshotHit
+        ? Math.max(12, Math.round(baseDmg * Math.pow(0.8, Math.min(wallbangWindows, 2))))
+        : baseDmg;
 
       triggerHitmarker(isHeadshotHit);
       spawnSparks(hitPoint, worldNormal, true, isHeadshotHit);
@@ -2057,13 +2089,16 @@ function fireLocalWeapon() {
       } else if (eType === 'bot') {
         const b = bots.find((x) => x.id === eId);
         if (b && b.alive) {
-          damageBot(b, dmg, isHeadshotHit, player);
+          damageBot(b, dmg, isHeadshotHit, player, false, wallbangWindows > 0);
         }
       } else if (eType === 'mpbot') {
         const rb = remoteBots.get(eId);
         if (rb && rb.alive) {
           rb.avatar.flashHit(isHeadshotHit);
           wsSend({ type: 'hitBot', botId: eId, damage: dmg, headshot: isHeadshotHit, knife: false });
+          if (isHeadshotHit) {
+            triggerKillBanner(wallbangWindows > 0 ? 'WINDOW WALLBANG HS +1' : 'HEADSHOT +1', true);
+          }
         }
       } else if (eType === 'remote') {
         const rp = remotePlayers.get(eId);
@@ -2071,7 +2106,7 @@ function fireLocalWeapon() {
           rp.avatar.flashHit(isHeadshotHit);
           wsSend({ type: 'hit', targetId: eId, damage: dmg, headshot: isHeadshotHit });
           if (isHeadshotHit) {
-            triggerKillBanner('HEADSHOT +1', true);
+            triggerKillBanner(wallbangWindows > 0 ? 'WINDOW WALLBANG HS +1' : 'HEADSHOT +1', true);
           }
         }
       }
@@ -3044,9 +3079,8 @@ function updatePlayer(dt) {
     player.strideDist = 0;
   }
 
-  // Fair Aim Assist: soft rotational tracking while engaging + reticle friction weight
-  const assistPct = clamp(parseFloat(DOM.inpAimAssist?.value ?? '40') || 0, 0, 100);
-  const assistStrength = assistPct / 100;
+  // Fixed 40% Aim Assist: soft rotational tracking while engaging + reticle friction weight
+  const assistStrength = AIM_ASSIST_STRENGTH;
   if (pointerLocked && !matchEnded && assistStrength > 0.01) {
     const aa = findAimAssistTarget(isAds);
     player.aimAssistWeight = aa ? aa.coneWeight * assistStrength : 0;
@@ -3154,10 +3188,6 @@ window.addEventListener('resize', () => {
 
 DOM.inpSens.addEventListener('input', () => {
   DOM.sensVal.textContent = parseFloat(DOM.inpSens.value).toFixed(1);
-});
-
-DOM.inpAimAssist.addEventListener('input', () => {
-  DOM.aimAssistVal.textContent = `${DOM.inpAimAssist.value}%`;
 });
 
 DOM.inpBots.addEventListener('input', () => {
@@ -3405,9 +3435,6 @@ function animate(now) {
 // ============================================================================
 (function init() {
   DOM.sensVal.textContent = parseFloat(DOM.inpSens.value).toFixed(1);
-  if (DOM.aimAssistVal && DOM.inpAimAssist) {
-    DOM.aimAssistVal.textContent = `${DOM.inpAimAssist.value}%`;
-  }
   DOM.botsVal.textContent = DOM.inpBots.value;
   if (DOM.mpBotsVal && DOM.inpMpBots) {
     DOM.mpBotsVal.textContent = DOM.inpMpBots.value;
