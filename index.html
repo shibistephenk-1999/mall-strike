@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MALL STRIKE — 3D Tactical Mall FPS</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- MAIN MENU -->
+  <div id="screen-menu" class="overlay active">
+    <div class="menu-card">
+      <div class="brand-row">
+        <div>
+          <span class="kicker">TACTICAL 3D ARENA FPS // FREE-FOR-ALL</span>
+          <h1>MALL<span>STRIKE</span></h1>
+        </div>
+        <span class="weapon-chip">AR-15 FULL-AUTO · 1-TAP HEADSHOTS</span>
+      </div>
+
+      <div class="profile-row">
+        <label class="field">
+          <span>Callsign</span>
+          <input id="inp-name" type="text" maxlength="16" value="Ghost">
+        </label>
+        <label class="field">
+          <span>Suit Color</span>
+          <input id="inp-color" type="color" value="#38bdf8">
+        </label>
+        <label class="field">
+          <span>Mouse Sens: <strong id="sens-val">1.0</strong></span>
+          <input id="inp-sens" type="range" min="0.3" max="2.5" step="0.1" value="1.0">
+        </label>
+      </div>
+
+      <div class="mode-grid">
+        <div class="mode-box">
+          <h3>FFA MALL ARENA (OFFLINE / BOTS)</h3>
+          <p>Compact 2-level shopping mall · 1.2s instant respawns · First to 20 kills.</p>
+          <label class="field">
+            <span>AI Opponents: <strong id="bots-val">5</strong></span>
+            <input id="inp-bots" type="range" min="1" max="8" step="1" value="5">
+          </label>
+          <button id="btn-play-ffa" class="btn btn-primary">PLAY MALL FFA</button>
+        </div>
+
+        <div class="mode-box accent">
+          <h3>AIM &amp; RECOIL TRAINING ROOM</h3>
+          <p>Test AR spray recoil on the live decal wall &amp; drill 1-tap headshots on moving bots.</p>
+          <ul class="mini-list">
+            <li>Live bullet-hole recoil spray wall</li>
+            <li>Static &amp; strafing headshot dummies</li>
+            <li>Real-time HS% &amp; streak tracker</li>
+          </ul>
+          <button id="btn-play-train" class="btn btn-cyan">ENTER TRAINING ROOM</button>
+        </div>
+
+        <div class="mode-box wide">
+          <h3>PRIVATE MULTIPLAYER ROOM (PLAY WITH FRIENDS)</h3>
+          <div class="mp-row">
+            <input id="inp-room-code" type="text" maxlength="4" placeholder="ROOM CODE (e.g. MALL)">
+            <input id="inp-room-pass" type="password" maxlength="20" placeholder="Optional Password">
+            <button id="btn-create-room" class="btn btn-gold">CREATE ROOM</button>
+            <button id="btn-join-room" class="btn btn-secondary">JOIN ROOM</button>
+          </div>
+          <div id="menu-status" class="status-line">Ready — Click any mode to lock mouse and play.</div>
+        </div>
+      </div>
+
+      <footer class="controls-strip">
+        <span><kbd>WASD</kbd> Move</span>
+        <span><kbd>Mouse</kbd> Aim</span>
+        <span><kbd>LMB</kbd> Full-Auto AR</span>
+        <span><kbd>RMB</kbd> ADS Zoom</span>
+        <span><kbd>R</kbd> Reload</span>
+        <span><kbd>Shift</kbd> Sprint</span>
+        <span><kbd>Space</kbd> Jump</span>
+        <span><kbd>Tab</kbd> Scoreboard</span>
+        <span><kbd>Esc</kbd> Pause / Unlock Mouse</span>
+      </footer>
+    </div>
+  </div>
+
+  <!-- IN-GAME FPS HUD -->
+  <div id="hud" class="hud hidden">
+    <!-- TOP LEFT: ROOM / MODE INFO -->
+    <div class="hud-tl">
+      <div id="hud-mode-badge" class="badge">MALL FFA · FIRST TO 20</div>
+      <div id="hud-room-badge" class="badge hidden">ROOM: <strong id="hud-room-code">----</strong> <button id="btn-copy-link" class="copy-btn">COPY LINK</button></div>
+      <div id="hud-train-stats" class="train-stats hidden">
+        <span>HITS: <strong id="tr-hits">0</strong></span>
+        <span>HEADSHOTS: <strong id="tr-hs">0</strong></span>
+        <span>STREAK: <strong id="tr-streak">0</strong></span>
+        <span class="hint-tag">Shoot RED reset button on wall to clear spray</span>
+      </div>
+    </div>
+
+    <!-- TOP RIGHT: KILLFEED -->
+    <div id="hud-killfeed" class="killfeed"></div>
+
+    <!-- CENTER DYNAMIC CROSSHAIR + HITMARKER -->
+    <div id="crosshair" class="crosshair">
+      <span class="ch-line top"></span>
+      <span class="ch-line bottom"></span>
+      <span class="ch-line left"></span>
+      <span class="ch-line right"></span>
+      <span class="ch-dot"></span>
+    </div>
+    <div id="hitmarker" class="hitmarker hidden">
+      <span class="hm-x a"></span>
+      <span class="hm-x b"></span>
+    </div>
+    <div id="damage-flash" class="damage-flash"></div>
+    <div id="kill-banner" class="kill-banner hidden">HEADSHOT +1</div>
+
+    <!-- CLICK-TO-RESUME / RESPAWN OVERLAY -->
+    <div id="lock-prompt" class="lock-prompt hidden">
+      <div class="lock-box">
+        <h2 id="lock-title">CLICK TO LOCK AIM</h2>
+        <p id="lock-sub">Move mouse to aim · LMB Fire · RMB Zoom · R Reload</p>
+        <div class="lock-btns">
+          <button id="btn-resume-play" class="btn btn-primary">RESUME</button>
+          <button id="btn-exit-menu" class="btn btn-secondary">MAIN MENU</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="respawn-banner" class="respawn-banner hidden">
+      <div class="respawn-title" id="respawn-killer">ELIMINATED</div>
+      <div class="respawn-timer">RESPAWNING IN <strong id="respawn-sec">1.2</strong>s...</div>
+    </div>
+
+    <!-- BOTTOM LEFT: HEALTH & SCORE -->
+    <div class="hud-bl">
+      <div class="score-chip">KILLS <strong id="hud-kills">0</strong> <span class="sep">/</span> <span id="hud-limit">20</span></div>
+      <div class="hp-box">
+        <span class="hp-label">HP</span>
+        <div class="hp-track"><div id="hud-hp-fill" class="hp-fill"></div></div>
+        <strong id="hud-hp-val">100</strong>
+      </div>
+    </div>
+
+    <!-- BOTTOM RIGHT: AR-15 AMMO -->
+    <div class="hud-br">
+      <div class="weapon-name">M4-X TACTICAL AR</div>
+      <div class="ammo-row">
+        <strong id="hud-ammo">30</strong>
+        <span class="ammo-sep">/</span>
+        <span id="hud-reserve">∞</span>
+      </div>
+      <div id="hud-reload-hint" class="reload-hint hidden">RELOADING...</div>
+    </div>
+
+    <!-- TAB SCOREBOARD -->
+    <div id="scoreboard" class="scoreboard hidden">
+      <div class="sb-card">
+        <h3>MALL STRIKE — FFA LEADERBOARD</h3>
+        <table>
+          <thead><tr><th>#</th><th>OPERATOR</th><th>KILLS</th><th>DEATHS</th></tr></thead>
+          <tbody id="sb-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- MATCH OVER OVERLAY -->
+  <div id="screen-gameover" class="overlay">
+    <div class="gameover-card">
+      <span class="kicker">MATCH COMPLETE</span>
+      <h2 id="go-winner">GHOST WINS!</h2>
+      <div id="go-table" class="go-table"></div>
+      <div class="lock-btns">
+        <button id="btn-play-again" class="btn btn-primary">PLAY AGAIN</button>
+        <button id="btn-go-menu" class="btn btn-secondary">MAIN MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="src/game.js"></script>
+</body>
+</html>
