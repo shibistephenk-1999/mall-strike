@@ -395,10 +395,22 @@ async def handle_ws(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
                     })
                     r.reset_for_lobby()
 
+            elif mtype == "streakUnlocked" and client.room:
+                r = client.room
+                tier = int(msg.get("tier") or 3)
+                if tier in (3, 5, 8):
+                    await r.broadcast({
+                        "type": "streakUnlocked",
+                        "ownerId": client.id,
+                        "ownerName": client.name,
+                        "tier": tier,
+                    })
+
             elif mtype == "streakHeli" and client.room:
                 r = client.room
                 await r.broadcast({
                     "type": "streakHeli",
+                    "heliId": str(msg.get("heliId") or f"heli-{client.id}")[:36],
                     "ownerId": client.id,
                     "ownerName": client.name,
                     "color": str(msg.get("color") or client.color)[:16],
@@ -409,7 +421,7 @@ async def handle_ws(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
                 r = client.room
                 await r.broadcast({
                     "type": "streakTurret",
-                    "turretId": str(msg.get("turretId") or f"tr-{client.id}")[:32],
+                    "turretId": str(msg.get("turretId") or f"tr-{client.id}")[:36],
                     "ownerId": client.id,
                     "ownerName": client.name,
                     "x": max(-17.5, min(17.5, float(msg.get("x") or 0))),
@@ -424,9 +436,23 @@ async def handle_ws(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
                 r = client.room
                 await r.broadcast({
                     "type": "streakBomber",
+                    "bomberId": str(msg.get("bomberId") or f"bm-{client.id}")[:36],
                     "ownerId": client.id,
                     "ownerName": client.name,
                 })
+
+            elif mtype == "streakDamage" and client.room:
+                r = client.room
+                stype = str(msg.get("streakType") or "")
+                if stype in ("heli", "turret", "bomber"):
+                    await r.broadcast({
+                        "type": "streakDamage",
+                        "streakType": stype,
+                        "streakId": str(msg.get("streakId") or "")[:36],
+                        "damage": max(1, min(120, int(msg.get("damage") or 34))),
+                        "fromId": client.id,
+                        "fromName": client.name,
+                    })
     except Exception:
         pass
     finally:

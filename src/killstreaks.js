@@ -172,12 +172,73 @@ export const streakAudio = {
     src.connect(filter).connect(gain).connect(ctx.destination);
     src.start(now);
   },
+
+  announce(text) {
+    try {
+      if (typeof window === 'undefined' || !window.speechSynthesis || !text) return;
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance(String(text));
+      u.lang = 'en-US';
+      u.rate = 1.12;
+      u.pitch = 0.94;
+      u.volume = 0.92;
+      const voices = synth.getVoices ? synth.getVoices() : [];
+      const en = voices.find((v) => /en[-_]US/i.test(v.lang) && /david|mark|google|zira|natural/i.test(v.name))
+        || voices.find((v) => /^en/i.test(v.lang));
+      if (en) u.voice = en;
+      synth.speak(u);
+    } catch (_) {}
+  },
 };
+
+// Floating 3D tactical HP bar sprite for destructible enemy killstreaks
+function createStreakHpSprite(label, isOwn) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(2.3, 0.58, 1);
+
+  function redraw(hp, maxHp) {
+    const frac = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+    ctx.clearRect(0, 0, 256, 64);
+    ctx.fillStyle = 'rgba(9, 14, 26, 0.88)';
+    ctx.fillRect(6, 6, 244, 52);
+    ctx.strokeStyle = isOwn ? '#38bdf8' : '#f43f5e';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(6, 6, 244, 52);
+
+    ctx.fillStyle = isOwn ? '#7dd3fc' : '#fda4af';
+    ctx.font = '800 17px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 128, 22);
+
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.95)';
+    ctx.fillRect(18, 37, 220, 12);
+    ctx.fillStyle = isOwn ? '#34d399' : (frac > 0.4 ? '#f43f5e' : '#fbbf24');
+    ctx.fillRect(18, 37, Math.round(220 * frac), 12);
+    tex.needsUpdate = true;
+  }
+
+  redraw(100, 100);
+  return { sprite, redraw, dispose() { tex.dispose(); mat.dispose(); } };
+}
 
 // ----------------------------------------------------------------------------
 // 2. 3D RECON HELICOPTER (3-KILL STREAK — CIRCLES OVERHEAD & REVEALS MINIMAP)
 // ----------------------------------------------------------------------------
-export function createReconHelicopter(accentHex = '#38bdf8') {
+export function createReconHelicopter(accentHex = '#38bdf8', { id = 'heli', ownerName = 'OP', isLocalOwner = false, maxHp = 150 } = {}) {
   const root = new THREE.Group();
   const hullMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.65, roughness: 0.35 });
   const accentMat = new THREE.MeshStandardMaterial({
@@ -264,9 +325,37 @@ export function createReconHelicopter(accentHex = '#38bdf8') {
   scanCone.position.set(0, -3.4, -0.35);
   root.add(scanCone);
 
+  // Invisible generous shootable hitbox covering fuselage + rotors (only targeted by ENEMIES!)
+  const hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
+  const hitboxMesh = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.8, 5.2), hitboxMat);
+  hitboxMesh.position.set(0, 0.1, 0.5);
+  hitboxMesh.userData = { streakTarget: true, streakType: 'heli', streakId: id };
+  root.add(hitboxMesh);
+
+  // Floating HP bar badge
+  const hpTag = createStreakHpSprite(
+    isLocalOwner ? 'YOUR HELI' : `SHOOT: ${String(ownerName).slice(0, 8)} HELI`,
+    isLocalOwner
+  );
+  hpTag.sprite.position.set(0, 1.35, 0);
+  hpTag.redraw(maxHp, maxHp);
+  root.add(hpTag.sprite);
+
+  let hitFlashTimer = 0;
+
   return {
     root,
+    hitboxMesh,
+    setHp(hp) {
+      hpTag.redraw(hp, maxHp);
+      hitFlashTimer = 0.12;
+      accentMat.emissiveIntensity = 3.2;
+    },
     update(dt, t, angle) {
+      if (hitFlashTimer > 0) {
+        hitFlashTimer = Math.max(0, hitFlashTimer - dt);
+        if (hitFlashTimer <= 0) accentMat.emissiveIntensity = 0.9;
+      }
       mainRotor.rotation.y += dt * 28;
       tailRotor.rotation.x += dt * 36;
       const radius = 7.4;
@@ -282,6 +371,7 @@ export function createReconHelicopter(accentHex = '#38bdf8') {
       coneMat.opacity = 0.09 + Math.sin(t * 5.0) * 0.04;
     },
     dispose() {
+      hpTag.dispose();
       root.traverse((o) => {
         if (o.geometry) o.geometry.dispose();
         if (o.material) o.material.dispose();
@@ -293,7 +383,7 @@ export function createReconHelicopter(accentHex = '#38bdf8') {
 // ----------------------------------------------------------------------------
 // 3. 3D DEPLOYABLE AUTO-TURRET (5-KILL STREAK — TRACKS & SHOOTS NEARBY ENEMIES)
 // ----------------------------------------------------------------------------
-export function createSentryTurret(accentHex = '#fbbf24') {
+export function createSentryTurret(accentHex = '#fbbf24', { id = 'turret', ownerName = 'OP', isLocalOwner = false, maxHp = 140 } = {}) {
   const root = new THREE.Group();
   const darkMetal = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.72, roughness: 0.32 });
   const lightMetal = new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.75, roughness: 0.25 });
@@ -368,11 +458,35 @@ export function createSentryTurret(accentHex = '#fbbf24') {
   muzzleFlash.position.set(0, 0, -0.96);
   head.add(muzzleFlash);
 
+  // Shootable turret hitbox (only enemies can shoot it!)
+  const hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
+  const hitboxMesh = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.45, 1.15), hitboxMat);
+  hitboxMesh.position.set(0, 0.78, 0);
+  hitboxMesh.userData = { streakTarget: true, streakType: 'turret', streakId: id };
+  root.add(hitboxMesh);
+
+  // Floating HP bar badge
+  const hpTag = createStreakHpSprite(
+    isLocalOwner ? 'YOUR TURRET' : `SHOOT: ${String(ownerName).slice(0, 8)} TURRET`,
+    isLocalOwner
+  );
+  hpTag.sprite.scale.set(1.65, 0.42, 1);
+  hpTag.sprite.position.set(0, 1.72, 0);
+  hpTag.redraw(maxHp, maxHp);
+  root.add(hpTag.sprite);
+
   let flashTimer = 0;
+  let hitFlashTimer = 0;
 
   return {
     root,
     head,
+    hitboxMesh,
+    setHp(hp) {
+      hpTag.redraw(hp, maxHp);
+      hitFlashTimer = 0.12;
+      accentMat.emissiveIntensity = 3.4;
+    },
     getMuzzleWorldPos(out = new THREE.Vector3()) {
       root.updateWorldMatrix(true, true);
       return muzzleFlash.getWorldPosition(out);
@@ -383,6 +497,10 @@ export function createSentryTurret(accentHex = '#fbbf24') {
       muzzleFlash.scale.setScalar(1.25);
     },
     update(dt, t) {
+      if (hitFlashTimer > 0) {
+        hitFlashTimer = Math.max(0, hitFlashTimer - dt);
+        if (hitFlashTimer <= 0) accentMat.emissiveIntensity = 1.2;
+      }
       if (flashTimer > 0) {
         flashTimer = Math.max(0, flashTimer - dt);
         flashMat.opacity = (flashTimer / 0.07) * 0.95;
@@ -390,6 +508,7 @@ export function createSentryTurret(accentHex = '#fbbf24') {
       ringMat.opacity = 0.45 + Math.sin(t * 4.0) * 0.2;
     },
     dispose() {
+      hpTag.dispose();
       root.traverse((o) => {
         if (o.geometry) o.geometry.dispose();
         if (o.material) o.material.dispose();
@@ -401,7 +520,7 @@ export function createSentryTurret(accentHex = '#fbbf24') {
 // ----------------------------------------------------------------------------
 // 4. 3D STEALTH BOMBER & CARPET-BOMB EXPLOSIONS (8-KILL STREAK — MAP WIPE)
 // ----------------------------------------------------------------------------
-export function createBomberJet() {
+export function createBomberJet({ id = 'bomber', ownerName = 'OP', isLocalOwner = false, maxHp = 120 } = {}) {
   const root = new THREE.Group();
   const stealthMat = new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.7, roughness: 0.28 });
   const trimMat = new THREE.MeshStandardMaterial({
@@ -444,9 +563,30 @@ export function createBomberJet() {
     root.add(jet);
   }
 
+  // Wide shootable hitbox so fast-reacting enemies can intercept the Bomber before impact!
+  const hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
+  const hitboxMesh = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.8, 4.8), hitboxMat);
+  hitboxMesh.position.set(0, 0, 0.3);
+  hitboxMesh.userData = { streakTarget: true, streakType: 'bomber', streakId: id };
+  root.add(hitboxMesh);
+
+  const hpTag = createStreakHpSprite(
+    isLocalOwner ? 'YOUR BOMBER' : `INTERCEPT: ${String(ownerName).slice(0, 8)} BOMBER`,
+    isLocalOwner
+  );
+  hpTag.sprite.scale.set(2.9, 0.72, 1);
+  hpTag.sprite.position.set(0, 1.45, 0);
+  hpTag.redraw(maxHp, maxHp);
+  root.add(hpTag.sprite);
+
   return {
     root,
+    hitboxMesh,
+    setHp(hp) {
+      hpTag.redraw(hp, maxHp);
+    },
     dispose() {
+      hpTag.dispose();
       root.traverse((o) => {
         if (o.geometry) o.geometry.dispose();
         if (o.material) o.material.dispose();
