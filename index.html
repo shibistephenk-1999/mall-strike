@@ -83,7 +83,7 @@
         <span><kbd>LMB</kbd> Full-Auto AR</span>
         <span><kbd>RMB</kbd> ADS Zoom</span>
         <span><kbd>R</kbd> Reload</span>
-        <span><kbd>Space</kbd> Jump</span>
+        <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Killstreaks</span>
         <span><kbd>Tab</kbd> Scoreboard</span>
         <span><kbd>Esc</kbd> Pause</span>
       </footer>
@@ -142,8 +142,12 @@
 
   <!-- IN-GAME FPS HUD -->
   <div id="hud" class="hud hidden">
-    <!-- TOP LEFT: ROOM / MODE INFO -->
+    <!-- TOP LEFT: MINIMAP + ROOM / MODE INFO -->
     <div class="hud-tl">
+      <div id="minimap-wrap" class="minimap-wrap hidden">
+        <canvas id="minimap-canvas" width="168" height="168"></canvas>
+        <div id="minimap-status" class="minimap-status offline">RADAR OFFLINE · 3-KILL HELI</div>
+      </div>
       <div id="hud-mode-badge" class="badge">MALL FFA · FIRST TO 20</div>
       <div id="hud-room-badge" class="badge hidden">ROOM: <strong id="hud-room-code">----</strong> <button id="btn-copy-link" class="copy-btn">COPY LINK</button></div>
       <div id="hud-train-stats" class="train-stats hidden">
@@ -153,6 +157,9 @@
         <span class="hint-tag">Shoot RED reset button on wall to clear spray</span>
       </div>
     </div>
+
+    <!-- KILLSTREAK ALERT BANNER (TOP CENTER) -->
+    <div id="streak-alert" class="streak-alert hidden"></div>
 
     <!-- TOP RIGHT: KILLFEED -->
     <div id="hud-killfeed" class="killfeed"></div>
@@ -179,7 +186,7 @@
     <div id="lock-prompt" class="lock-prompt hidden">
       <div class="lock-box">
         <h2 id="lock-title">CLICK TO LOCK AIM</h2>
-        <p id="lock-sub">WASD Move · Shift Sprint · E/V Knife Stab · LMB Fire · RMB Zoom · R Reload</p>
+        <p id="lock-sub">WASD Move · Shift Sprint · E/V Knife · 1/2/3 Killstreaks · LMB Fire · RMB Zoom · R Reload</p>
         <div class="lock-btns">
           <button id="btn-resume-play" class="btn btn-primary">RESUME</button>
           <button id="btn-exit-menu" class="btn btn-secondary">MAIN MENU</button>
@@ -202,8 +209,34 @@
       </div>
     </div>
 
-    <!-- BOTTOM RIGHT: AR-15 AMMO -->
+    <!-- BOTTOM RIGHT: KILLSTREAK DOCK & AR-15 AMMO -->
     <div class="hud-br">
+      <div id="streak-dock" class="streak-dock hidden">
+        <div class="streak-counter">STREAK <strong id="hud-streak-val">0</strong></div>
+        <div class="streak-slots">
+          <div id="streak-slot-heli" class="streak-slot" data-req="3">
+            <span class="sk-key">1</span>
+            <span class="sk-info">
+              <span class="sk-name">HELI RADAR</span>
+              <span id="sk-state-heli" class="sk-state">0 / 3</span>
+            </span>
+          </div>
+          <div id="streak-slot-turret" class="streak-slot" data-req="5">
+            <span class="sk-key">2</span>
+            <span class="sk-info">
+              <span class="sk-name">SENTRY TURRET</span>
+              <span id="sk-state-turret" class="sk-state">0 / 5</span>
+            </span>
+          </div>
+          <div id="streak-slot-bomber" class="streak-slot" data-req="8">
+            <span class="sk-key">3</span>
+            <span class="sk-info">
+              <span class="sk-name">BOMBER STRIKE</span>
+              <span id="sk-state-bomber" class="sk-state">0 / 8</span>
+            </span>
+          </div>
+        </div>
+      </div>
       <div class="weapon-name">M4-X TACTICAL AR</div>
       <div class="ammo-row">
         <strong id="hud-ammo">30</strong>

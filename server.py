@@ -341,6 +341,7 @@ async def handle_ws(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
                     "victimName": str(msg.get("botName") or "Bot")[:16],
                     "headshot": bool(msg.get("headshot")),
                     "knife": bool(msg.get("knife")),
+                    "bomber": bool(msg.get("bomber")),
                     "players": r.roster(),
                 })
                 if killer and killer.kills >= r.kill_limit:
@@ -369,6 +370,7 @@ async def handle_ws(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
                 killer_id = msg.get("killerId")
                 hs = bool(msg.get("headshot"))
                 kf = bool(msg.get("knife"))
+                bm = bool(msg.get("bomber"))
                 client.deaths += 1
                 killer = r.clients.get(killer_id)
                 if killer and killer.id != client.id:
@@ -381,6 +383,7 @@ async def handle_ws(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
                     "victimName": client.name,
                     "headshot": hs,
                     "knife": kf,
+                    "bomber": bm,
                     "players": r.roster(),
                 })
                 if killer and killer.kills >= r.kill_limit:
@@ -391,6 +394,39 @@ async def handle_ws(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
                         "players": r.roster(),
                     })
                     r.reset_for_lobby()
+
+            elif mtype == "streakHeli" and client.room:
+                r = client.room
+                await r.broadcast({
+                    "type": "streakHeli",
+                    "ownerId": client.id,
+                    "ownerName": client.name,
+                    "color": str(msg.get("color") or client.color)[:16],
+                    "duration": max(10.0, min(40.0, float(msg.get("duration") or 26.0))),
+                })
+
+            elif mtype == "streakTurret" and client.room:
+                r = client.room
+                await r.broadcast({
+                    "type": "streakTurret",
+                    "turretId": str(msg.get("turretId") or f"tr-{client.id}")[:32],
+                    "ownerId": client.id,
+                    "ownerName": client.name,
+                    "x": max(-17.5, min(17.5, float(msg.get("x") or 0))),
+                    "y": max(0.0, min(6.0, float(msg.get("y") or 0))),
+                    "z": max(-17.5, min(17.5, float(msg.get("z") or 0))),
+                    "yaw": float(msg.get("yaw") or 0),
+                    "color": str(msg.get("color") or client.color)[:16],
+                    "duration": max(10.0, min(45.0, float(msg.get("duration") or 35.0))),
+                })
+
+            elif mtype == "streakBomber" and client.room:
+                r = client.room
+                await r.broadcast({
+                    "type": "streakBomber",
+                    "ownerId": client.id,
+                    "ownerName": client.name,
+                })
     except Exception:
         pass
     finally:

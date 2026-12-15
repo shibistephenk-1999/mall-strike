@@ -1,6 +1,15 @@
 import * as THREE from './vendor/three.module.js';
 import { buildMallMap, buildTrainingMap } from './mallMap.js';
 import { createWeaponSystem } from './weapon.js';
+import {
+  streakAudio,
+  createReconHelicopter,
+  createSentryTurret,
+  createBomberJet,
+  createFallingBombMesh,
+  spawnBomberExplosionFx,
+  renderMinimap,
+} from './killstreaks.js';
 
 // ============================================================================
 // CONSTANTS & GAME TUNING
@@ -88,6 +97,19 @@ const DOM = {
   trHs: $('tr-hs'),
   trStreak: $('tr-streak'),
   hudKillfeed: $('hud-killfeed'),
+
+  minimapWrap: $('minimap-wrap'),
+  minimapCanvas: $('minimap-canvas'),
+  minimapStatus: $('minimap-status'),
+  streakAlert: $('streak-alert'),
+  streakDock: $('streak-dock'),
+  hudStreakVal: $('hud-streak-val'),
+  streakSlotHeli: $('streak-slot-heli'),
+  streakSlotTurret: $('streak-slot-turret'),
+  streakSlotBomber: $('streak-slot-bomber'),
+  skStateHeli: $('sk-state-heli'),
+  skStateTurret: $('sk-state-turret'),
+  skStateBomber: $('sk-state-bomber'),
 
   crosshair: $('crosshair'),
   hitmarker: $('hitmarker'),
@@ -1237,6 +1259,7 @@ function killLocalPlayer(killerName, isHeadshot) {
     : `ELIMINATED BY ${killerName.toUpperCase()}`;
   DOM.respawnSec.textContent = RESPAWN_TIME.toFixed(1);
   DOM.respawnBanner.classList.remove('hidden');
+  onLocalDeathResetStreak();
 }
 
 // ============================================================================
@@ -1482,7 +1505,9 @@ function damageBot(bot, dmg, isHeadshot, killerEntity, isKnife = false, isWallba
       killerName,
       headshot: !!isHeadshot,
       knife: !!isKnife,
+      bomber: Boolean(bot._killedByBomber),
     });
+    bot._killedByBomber = false;
     if (killerEntity && killerEntity.isBot && killerEntity.kills >= killLimit) {
       wsSend({ type: 'botWin', winnerId: killerEntity.id, winnerName: killerEntity.name });
     }
@@ -1505,6 +1530,10 @@ function damageBot(bot, dmg, isHeadshot, killerEntity, isKnife = false, isWallba
       weapon.audio?.kill?.();
       triggerKillBanner('ELIMINATION +1', false);
     }
+    if (!bot._killedByBomber) {
+      onLocalKillAdvanceStreak();
+    }
+    bot._killedByBomber = false;
     if (player.kills >= killLimit) {
       endLocalMatch(player.name);
     }
@@ -2368,6 +2397,7 @@ function enterLobby(playersList = null) {
   clearTrainingDummies();
   clearBulletDecals();
   clearFx();
+  resetKillstreaks(false);
 
   gameMode = 'lobby';
   matchEnded = false;
@@ -2622,7 +2652,9 @@ function connectAndSendRoom(actionPayload) {
         }
         pushKillfeed(msg.killerName || 'Operator', msg.victimName || 'Operator', !!msg.headshot, null, !!msg.knife);
         if (msg.killerId === myNetId) {
-          if (msg.knife) {
+          if (msg.bomber) {
+            triggerKillBanner('BOMBER STRIKE +1', true);
+          } else if (msg.knife) {
             weapon.audio?.kill?.();
             triggerKillBanner('KNIFE TAKEDOWN +1', true);
           } else if (msg.headshot) {
@@ -2631,7 +2663,46 @@ function connectAndSendRoom(actionPayload) {
             weapon.audio?.kill?.();
             triggerKillBanner('ELIMINATION +1', false);
           }
+          if (!msg.bomber) {
+            onLocalKillAdvanceStreak();
+          }
         }
+        break;
+      }
+
+      case 'streakHeli': {
+        spawnReconHeliEntity({
+          ownerId: msg.ownerId,
+          ownerName: msg.ownerName || 'Operator',
+          color: msg.color || '#38bdf8',
+          duration: Number(msg.duration) || 26,
+          isLocalOwner: msg.ownerId === myNetId,
+        });
+        break;
+      }
+
+      case 'streakTurret': {
+        spawnTurretEntity({
+          id: msg.turretId || `tr-${Date.now()}`,
+          ownerId: msg.ownerId,
+          ownerName: msg.ownerName || 'Operator',
+          x: Number(msg.x) || 0,
+          y: Number(msg.y) || 0,
+          z: Number(msg.z) || 0,
+          yaw: Number(msg.yaw) || 0,
+          color: msg.color || '#fbbf24',
+          duration: Number(msg.duration) || 35,
+          isLocalOwner: msg.ownerId === myNetId,
+        });
+        break;
+      }
+
+      case 'streakBomber': {
+        launchBomberRun({
+          ownerId: msg.ownerId,
+          ownerName: msg.ownerName || 'Operator',
+          isLocalOwner: msg.ownerId === myNetId,
+        });
         break;
       }
 
@@ -2784,6 +2855,7 @@ function startMatch(mode, initialRoster = null) {
   }
 
   spawnLocalPlayer(true);
+  resetKillstreaks(mode !== 'training');
   updateHudScore();
   weapon.setVisible(true);
 
@@ -2805,6 +2877,7 @@ function returnToMenu(statusMsg = 'Ready — Click any mode to lock mouse and pl
   clearTrainingDummies();
   clearBulletDecals();
   clearFx();
+  resetKillstreaks(false);
 
   gameMode = 'menu';
   matchEnded = false;
@@ -3383,6 +3456,11 @@ window.addEventListener('keydown', (e) => {
   if ((e.code === 'KeyE' || e.code === 'KeyV') && !e.repeat && pointerLocked && !matchEnded) {
     startKnifeAction();
   }
+  if (!e.repeat && !matchEnded && (gameMode === 'ffa' || gameMode === 'mp')) {
+    if (e.code === 'Digit1') activateHeliStreak();
+    else if (e.code === 'Digit2') activateTurretStreak();
+    else if (e.code === 'Digit3') activateBomberStreak();
+  }
 });
 
 window.addEventListener('keyup', (e) => {
@@ -3424,10 +3502,589 @@ function animate(now) {
       updateRemotePlayers(dt);
     }
     updateFx(dt);
+    updateKillstreaks(dt);
     updateHudTimers(dt);
   }
 
   renderer.render(scene, camera);
+}
+
+// ============================================================================
+// KILLSTREAK ENGINE (3: HELI RADAR · 5: SENTRY TURRET · 8: BOMBER STRIKE)
+// ============================================================================
+const HELI_DURATION = 26.0;
+const TURRET_DURATION = 35.0;
+const TURRET_RANGE = 22.0;
+const TURRET_FIRE_CD = 0.24;
+const TURRET_DAMAGE = 26;
+
+const minimapCtx = DOM.minimapCanvas ? DOM.minimapCanvas.getContext('2d') : null;
+
+const ks = {
+  enabled: false,
+  streak: 0,
+  readyHeli: false,
+  readyTurret: false,
+  readyBomber: false,
+  localHeliTime: 0,
+  radarSweep: 0,
+  minimapAccum: 0,
+  alertTimer: 0,
+  helis: [],
+  turrets: [],
+  bombers: [],
+  bomberFx: [],
+  clock: 0,
+};
+
+function showStreakAlert(text, isDanger = false, duration = 3.2) {
+  if (!DOM.streakAlert) return;
+  DOM.streakAlert.textContent = text;
+  DOM.streakAlert.classList.toggle('danger', Boolean(isDanger));
+  DOM.streakAlert.classList.remove('hidden');
+  ks.alertTimer = duration;
+}
+
+function updateStreakHud() {
+  if (!DOM.streakDock) return;
+  if (!ks.enabled) {
+    DOM.streakDock.classList.add('hidden');
+    if (DOM.minimapWrap) DOM.minimapWrap.classList.add('hidden');
+    return;
+  }
+  DOM.streakDock.classList.remove('hidden');
+  if (DOM.minimapWrap) DOM.minimapWrap.classList.remove('hidden');
+  if (DOM.hudStreakVal) DOM.hudStreakVal.textContent = String(ks.streak);
+
+  const heliActive = ks.localHeliTime > 0;
+  if (DOM.streakSlotHeli && DOM.skStateHeli) {
+    DOM.streakSlotHeli.classList.toggle('ready', ks.readyHeli && !heliActive);
+    DOM.streakSlotHeli.classList.toggle('active', heliActive);
+    DOM.skStateHeli.textContent = heliActive
+      ? `ACTIVE ${Math.ceil(ks.localHeliTime)}s`
+      : ks.readyHeli
+        ? 'PRESS [1]!'
+        : `${Math.min(ks.streak, 3)} / 3`;
+  }
+
+  const ownTurret = ks.turrets.find((t) => t.isLocalOwner);
+  if (DOM.streakSlotTurret && DOM.skStateTurret) {
+    DOM.streakSlotTurret.classList.toggle('ready', ks.readyTurret);
+    DOM.streakSlotTurret.classList.toggle('active', Boolean(ownTurret) && !ks.readyTurret);
+    DOM.skStateTurret.textContent = ks.readyTurret
+      ? 'PRESS [2]!'
+      : ownTurret
+        ? `ACTIVE ${Math.ceil(ownTurret.timeLeft)}s`
+        : `${Math.min(ks.streak, 5)} / 5`;
+  }
+
+  const bomberFlying = ks.bombers.some((b) => b.isLocalOwner);
+  if (DOM.streakSlotBomber && DOM.skStateBomber) {
+    DOM.streakSlotBomber.classList.toggle('ready', ks.readyBomber);
+    DOM.streakSlotBomber.classList.toggle('active', bomberFlying && !ks.readyBomber);
+    DOM.skStateBomber.textContent = ks.readyBomber
+      ? 'PRESS [3]!'
+      : bomberFlying
+        ? 'INBOUND!'
+        : `${Math.min(ks.streak, 8)} / 8`;
+  }
+
+  if (DOM.minimapWrap && DOM.minimapStatus) {
+    DOM.minimapWrap.classList.toggle('radar-active', heliActive);
+    DOM.minimapStatus.classList.toggle('active', heliActive);
+    DOM.minimapStatus.textContent = heliActive
+      ? `HELI RECON · ${Math.ceil(ks.localHeliTime)}s`
+      : 'RADAR OFFLINE · 3-KILL HELI';
+  }
+}
+
+function clearKillstreakEntities() {
+  for (const h of ks.helis) {
+    scene.remove(h.mesh.root);
+    h.mesh.dispose();
+  }
+  ks.helis.length = 0;
+
+  for (const t of ks.turrets) {
+    scene.remove(t.mesh.root);
+    t.mesh.dispose();
+  }
+  ks.turrets.length = 0;
+
+  for (const b of ks.bombers) {
+    scene.remove(b.jet.root);
+    b.jet.dispose();
+    for (const fb of b.bombs) {
+      scene.remove(fb.mesh.root);
+      fb.mesh.dispose();
+    }
+  }
+  ks.bombers.length = 0;
+
+  for (const fx of ks.bomberFx) {
+    for (const m of fx.meshes) scene.remove(m);
+    for (const mat of fx.mats) mat.dispose();
+  }
+  ks.bomberFx.length = 0;
+}
+
+function resetKillstreaks(enabled) {
+  clearKillstreakEntities();
+  ks.enabled = Boolean(enabled);
+  ks.streak = 0;
+  ks.readyHeli = false;
+  ks.readyTurret = false;
+  ks.readyBomber = false;
+  ks.localHeliTime = 0;
+  ks.alertTimer = 0;
+  if (DOM.streakAlert) DOM.streakAlert.classList.add('hidden');
+  updateStreakHud();
+}
+
+function onLocalKillAdvanceStreak() {
+  if (!ks.enabled || matchEnded) return;
+  ks.streak += 1;
+
+  if (ks.streak === 3) {
+    ks.readyHeli = true;
+    streakAudio.ready(3);
+    showStreakAlert('3-KILL STREAK! PRESS [1] — RECON HELICOPTER', false, 3.6);
+  } else if (ks.streak === 5) {
+    ks.readyTurret = true;
+    streakAudio.ready(5);
+    showStreakAlert('5-KILL STREAK! PRESS [2] — DEPLOY AUTO-TURRET', false, 3.8);
+  } else if (ks.streak === 8) {
+    ks.readyBomber = true;
+    streakAudio.ready(8);
+    showStreakAlert('8-KILL STREAK! PRESS [3] — MAP-WIDE BOMBER STRIKE!', true, 4.4);
+  }
+  updateStreakHud();
+}
+
+function onLocalDeathResetStreak() {
+  if (!ks.enabled) return;
+  ks.streak = 0;
+  updateStreakHud();
+}
+
+function spawnReconHeliEntity({ ownerId, ownerName, color, duration, isLocalOwner }) {
+  const mesh = createReconHelicopter(color || '#38bdf8');
+  scene.add(mesh.root);
+  ks.helis.push({
+    ownerId,
+    ownerName,
+    isLocalOwner,
+    mesh,
+    angle: Math.random() * Math.PI * 2,
+    timeLeft: duration || HELI_DURATION,
+  });
+  if (isLocalOwner) {
+    ks.localHeliTime = Math.max(ks.localHeliTime, duration || HELI_DURATION);
+    showStreakAlert('RECON HELICOPTER OVERHEAD — ENEMIES REVEALED ON MINIMAP!', false, 3.2);
+  } else {
+    pushKillfeed('', '', false, `${ownerName} called RECON HELICOPTER`);
+  }
+  streakAudio.heliDeploy();
+  updateStreakHud();
+}
+
+function activateHeliStreak() {
+  if (!ks.enabled || !ks.readyHeli || !player.alive || matchEnded) return;
+  ks.readyHeli = false;
+  if (gameMode === 'mp') {
+    wsSend({ type: 'streakHeli', duration: HELI_DURATION, color: player.color });
+  } else {
+    spawnReconHeliEntity({
+      ownerId: 'local',
+      ownerName: player.name,
+      color: player.color,
+      duration: HELI_DURATION,
+      isLocalOwner: true,
+    });
+  }
+  updateStreakHud();
+}
+
+function spawnTurretEntity({ id, ownerId, ownerName, x, y, z, yaw, color, duration, isLocalOwner }) {
+  // Replace previous turret by same owner so arena stays clean
+  for (let i = ks.turrets.length - 1; i >= 0; i--) {
+    if (ks.turrets[i].ownerId === ownerId) {
+      scene.remove(ks.turrets[i].mesh.root);
+      ks.turrets[i].mesh.dispose();
+      ks.turrets.splice(i, 1);
+    }
+  }
+  const mesh = createSentryTurret(color || '#fbbf24');
+  mesh.root.position.set(x, y, z);
+  mesh.head.rotation.y = yaw || 0;
+  scene.add(mesh.root);
+
+  ks.turrets.push({
+    id,
+    ownerId,
+    ownerName,
+    isLocalOwner,
+    pos: new THREE.Vector3(x, y, z),
+    yaw: yaw || 0,
+    fireCd: 0.4,
+    timeLeft: duration || TURRET_DURATION,
+    mesh,
+  });
+  streakAudio.turretDeploy();
+  if (isLocalOwner) {
+    showStreakAlert('AUTO-TURRET DEPLOYED — TRACKING NEARBY ENEMIES!', false, 3.0);
+  } else {
+    pushKillfeed('', '', false, `${ownerName} deployed SENTRY TURRET`);
+  }
+  updateStreakHud();
+}
+
+function activateTurretStreak() {
+  if (!ks.enabled || !ks.readyTurret || !player.alive || matchEnded) return;
+  ks.readyTurret = false;
+
+  const dropPos = new THREE.Vector3(
+    clamp(player.pos.x - Math.sin(player.yaw) * 1.75, -17.0, 17.0),
+    player.pos.y,
+    clamp(player.pos.z - Math.cos(player.yaw) * 1.75, -17.0, 17.0)
+  );
+  resolveCollisions(dropPos, 0.55, 1.4);
+
+  const payload = {
+    id: `tr-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+    ownerId: gameMode === 'mp' ? (myNetId || 'local') : 'local',
+    ownerName: player.name,
+    x: Number(dropPos.x.toFixed(2)),
+    y: Number(dropPos.y.toFixed(2)),
+    z: Number(dropPos.z.toFixed(2)),
+    yaw: Number(player.yaw.toFixed(2)),
+    color: player.color,
+    duration: TURRET_DURATION,
+    isLocalOwner: true,
+  };
+
+  if (gameMode === 'mp') {
+    wsSend({ type: 'streakTurret', turretId: payload.id, x: payload.x, y: payload.y, z: payload.z, yaw: payload.yaw, color: payload.color, duration: TURRET_DURATION });
+  } else {
+    spawnTurretEntity(payload);
+  }
+  updateStreakHud();
+}
+
+function launchBomberRun({ ownerId, ownerName, isLocalOwner }) {
+  const jet = createBomberJet();
+  jet.root.position.set(0, 8.15, 24);
+  scene.add(jet.root);
+
+  ks.bombers.push({
+    ownerId,
+    ownerName,
+    isLocalOwner,
+    jet,
+    elapsed: 0,
+    duration: 3.1,
+    detonated: false,
+    nextDropAt: 0.45,
+    dropsDone: 0,
+    bombs: [],
+  });
+
+  streakAudio.bomberSiren();
+  showStreakAlert(`INCOMING BOMBER STRIKE — CALLED BY ${String(ownerName || 'OPERATOR').toUpperCase()}!`, true, 4.0);
+  pushKillfeed('', '', true, `${ownerName} called BOMBER STRIKE!`);
+  updateStreakHud();
+}
+
+function activateBomberStreak() {
+  if (!ks.enabled || !ks.readyBomber || !player.alive || matchEnded) return;
+  ks.readyBomber = false;
+  if (gameMode === 'mp') {
+    wsSend({ type: 'streakBomber' });
+  } else {
+    launchBomberRun({ ownerId: 'local', ownerName: player.name, isLocalOwner: true });
+  }
+  updateStreakHud();
+}
+
+function executeBomberMapWipe(bomber) {
+  streakAudio.bomberBlast();
+  // Dramatic carpet explosions across key zones of the mall
+  const blastSpots = [
+    [0, 0, 0], [-10, 0, -10], [10, 0, -10], [-10, 0, 10], [10, 0, 10],
+    [0, 4.0, -15], [0, 4.0, 15], [-15, 4.0, 0], [15, 4.0, 0],
+  ];
+  for (const [bx, by, bz] of blastSpots) {
+    spawnBomberExplosionFx(scene, ks.bomberFx, bx, by, bz);
+  }
+
+  if (gameMode === 'ffa') {
+    // Eliminate ALL living bots across the entire mall map!
+    for (const b of bots) {
+      if (!b.alive || matchEnded) continue;
+      spawnBomberExplosionFx(scene, ks.bomberFx, b.pos.x, b.pos.y, b.pos.z);
+      b._killedByBomber = true;
+      damageBot(b, 999, false, player, false, false);
+    }
+  } else if (gameMode === 'mp') {
+    // If another player called the bomber and we are alive, we get wiped cleanly
+    if (!bomber.isLocalOwner && player.alive && !matchEnded) {
+      triggerDamageFlash(1.0);
+      killLocalPlayer(`${bomber.ownerName} [BOMBER]`, false);
+      wsSend({
+        type: 'killed',
+        killerId: bomber.ownerId,
+        killerName: bomber.ownerName,
+        headshot: false,
+        knife: false,
+        bomber: true,
+      });
+    }
+    // Host wipes all living bots credited to the bomber caller
+    if (isMpHost() && !matchEnded) {
+      const killerObj = bomber.isLocalOwner
+        ? player
+        : (remotePlayers.get(bomber.ownerId) || { id: bomber.ownerId, name: bomber.ownerName });
+      for (const b of bots) {
+        if (!b.alive || matchEnded) continue;
+        spawnBomberExplosionFx(scene, ks.bomberFx, b.pos.x, b.pos.y, b.pos.z);
+        b._killedByBomber = true;
+        damageBot(b, 999, false, killerObj, false, false);
+      }
+    }
+  }
+}
+
+function updateKillstreaks(dt) {
+  if (!ks.enabled) return;
+  ks.clock += dt;
+
+  // Hide streak alert banner when timer expires
+  if (ks.alertTimer > 0) {
+    ks.alertTimer -= dt;
+    if (ks.alertTimer <= 0 && DOM.streakAlert) {
+      DOM.streakAlert.classList.add('hidden');
+    }
+  }
+
+  // 1) Update 3D Recon Helicopters circling overhead
+  let maxLocalHeli = 0;
+  for (let i = ks.helis.length - 1; i >= 0; i--) {
+    const h = ks.helis[i];
+    h.timeLeft -= dt;
+    h.angle += dt * 0.72;
+    h.mesh.update(dt, ks.clock, h.angle);
+    if (h.isLocalOwner && h.timeLeft > maxLocalHeli) maxLocalHeli = h.timeLeft;
+    if (h.timeLeft <= 0) {
+      scene.remove(h.mesh.root);
+      h.mesh.dispose();
+      ks.helis.splice(i, 1);
+    }
+  }
+  const prevHeliSec = Math.ceil(ks.localHeliTime);
+  ks.localHeliTime = maxLocalHeli;
+  if (Math.ceil(ks.localHeliTime) !== prevHeliSec) {
+    updateStreakHud();
+  }
+
+  // 2) Update 3D Deployed Sentry Turrets (track & fire at nearby enemies!)
+  const muzzleTmp = new THREE.Vector3();
+  const turretEyeTmp = new THREE.Vector3();
+  for (let i = ks.turrets.length - 1; i >= 0; i--) {
+    const tr = ks.turrets[i];
+    const prevSec = Math.ceil(tr.timeLeft);
+    tr.timeLeft -= dt;
+    tr.mesh.update(dt, ks.clock);
+    if (tr.isLocalOwner && Math.ceil(tr.timeLeft) !== prevSec) updateStreakHud();
+
+    if (tr.timeLeft <= 0) {
+      scene.remove(tr.mesh.root);
+      tr.mesh.dispose();
+      ks.turrets.splice(i, 1);
+      updateStreakHud();
+      continue;
+    }
+
+    // Gather potential enemy targets within TURRET_RANGE
+    turretEyeTmp.set(tr.pos.x, tr.pos.y, tr.pos.z);
+    let bestTarget = null;
+    let bestDist = TURRET_RANGE;
+
+    if (gameMode === 'ffa') {
+      for (const b of bots) {
+        if (!b.alive) continue;
+        const d = tr.pos.distanceTo(b.pos);
+        if (d < bestDist && hasLineOfSight(turretEyeTmp, b.pos)) {
+          bestDist = d;
+          bestTarget = { kind: 'bot', ref: b, pos: b.pos };
+        }
+      }
+    } else if (gameMode === 'mp') {
+      // Check human rivals
+      for (const [rid, rp] of remotePlayers.entries()) {
+        if (!rp.alive || !rp.initialized || rid === tr.ownerId) continue;
+        const d = tr.pos.distanceTo(rp.pos);
+        if (d < bestDist && hasLineOfSight(turretEyeTmp, rp.pos)) {
+          bestDist = d;
+          bestTarget = { kind: 'remotePlayer', id: rid, ref: rp, pos: rp.pos };
+        }
+      }
+      // Check local player (if enemy turret!)
+      if (!tr.isLocalOwner && player.alive) {
+        const d = tr.pos.distanceTo(player.pos);
+        if (d < bestDist && hasLineOfSight(turretEyeTmp, player.pos)) {
+          bestDist = d;
+          bestTarget = { kind: 'localPlayer', pos: player.pos };
+        }
+      }
+      // Check bots
+      const botList = isMpHost() ? bots : Array.from(remoteBots.values());
+      for (const b of botList) {
+        if (!b.alive) continue;
+        const d = tr.pos.distanceTo(b.pos);
+        if (d < bestDist && hasLineOfSight(turretEyeTmp, b.pos)) {
+          bestDist = d;
+          bestTarget = { kind: isMpHost() ? 'bot' : 'remoteBot', ref: b, pos: b.pos };
+        }
+      }
+    }
+
+    if (bestTarget && !matchEnded) {
+      const dx = bestTarget.pos.x - tr.pos.x;
+      const dz = bestTarget.pos.z - tr.pos.z;
+      const desiredYaw = Math.atan2(-dx, -dz);
+      const diff = (((desiredYaw - tr.yaw + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+      tr.yaw += diff * Math.min(1, dt * 11);
+      tr.mesh.head.rotation.y = tr.yaw;
+
+      tr.fireCd -= dt;
+      if (tr.fireCd <= 0 && Math.abs(diff) < 0.35) {
+        tr.fireCd = TURRET_FIRE_CD;
+        tr.mesh.triggerFlash();
+        tr.mesh.getMuzzleWorldPos(muzzleTmp);
+        const aimPt = new THREE.Vector3(bestTarget.pos.x, bestTarget.pos.y + 1.15, bestTarget.pos.z);
+        spawnTracer(muzzleTmp, aimPt, false, !tr.isLocalOwner);
+        spawnSparks(aimPt, null, true, false);
+        const distToMe = tr.pos.distanceTo(player.pos);
+        if (distToMe < 30) {
+          streakAudio.turretShot(0.11 * Math.max(0.2, 1 - distToMe / 30));
+        }
+
+        // Only turret owner applies authoritative damage (prevents duplicate damage across clients!)
+        if (tr.isLocalOwner) {
+          if (bestTarget.kind === 'bot') {
+            triggerHitmarker(false);
+            damageBot(bestTarget.ref, TURRET_DAMAGE, false, player, false, false);
+          } else if (bestTarget.kind === 'remoteBot') {
+            triggerHitmarker(false);
+            wsSend({ type: 'botHit', botId: bestTarget.ref.id, damage: TURRET_DAMAGE, headshot: false, knife: false });
+          } else if (bestTarget.kind === 'remotePlayer') {
+            triggerHitmarker(false);
+            wsSend({ type: 'hit', targetId: bestTarget.id, damage: TURRET_DAMAGE, headshot: false, knife: false });
+          }
+        }
+      }
+    } else {
+      // Idle patrol sweep
+      tr.yaw += dt * 0.9;
+      tr.mesh.head.rotation.y = tr.yaw;
+      tr.fireCd = Math.max(0, tr.fireCd - dt);
+    }
+  }
+
+  // 3) Update 3D Stealth Bombers & Falling Bombs
+  for (let i = ks.bombers.length - 1; i >= 0; i--) {
+    const b = ks.bombers[i];
+    b.elapsed += dt;
+    const frac = clamp(b.elapsed / b.duration, 0, 1);
+    const zPos = 24 - frac * 48;
+    b.jet.root.position.set(Math.sin(frac * Math.PI) * 2.2, 8.15, zPos);
+
+    // Drop glowing bombs while flying across the mall skylight
+    if (b.elapsed >= b.nextDropAt && b.dropsDone < 7) {
+      b.nextDropAt += 0.22;
+      b.dropsDone += 1;
+      const bm = createFallingBombMesh();
+      const bx = (Math.random() - 0.5) * 18;
+      const bz = clamp(zPos + (Math.random() - 0.5) * 6, -15, 15);
+      bm.root.position.set(bx, 7.6, bz);
+      scene.add(bm.root);
+      b.bombs.push({ mesh: bm, x: bx, y: 7.6, z: bz, vy: -14.5 });
+    }
+
+    for (let j = b.bombs.length - 1; j >= 0; j--) {
+      const fb = b.bombs[j];
+      fb.vy -= 18 * dt;
+      fb.y += fb.vy * dt;
+      fb.mesh.root.position.set(fb.x, fb.y, fb.z);
+      if (fb.y <= 0.4) {
+        spawnBomberExplosionFx(scene, ks.bomberFx, fb.x, 0.2, fb.z);
+        streakAudio.bomberBlast();
+        scene.remove(fb.mesh.root);
+        fb.mesh.dispose();
+        b.bombs.splice(j, 1);
+      }
+    }
+
+    // Trigger full map-wide elimination right as the carpet-bombing wave impacts!
+    if (!b.detonated && b.elapsed >= 1.25) {
+      b.detonated = true;
+      executeBomberMapWipe(b);
+    }
+
+    if (b.elapsed >= b.duration && b.bombs.length === 0) {
+      scene.remove(b.jet.root);
+      b.jet.dispose();
+      ks.bombers.splice(i, 1);
+      updateStreakHud();
+    }
+  }
+
+  // 4) Update bomber explosion spheres/shockwaves
+  for (let i = ks.bomberFx.length - 1; i >= 0; i--) {
+    const fx = ks.bomberFx[i];
+    fx.age += dt;
+    const k = fx.age / fx.life;
+    if (k >= 1) {
+      for (const m of fx.meshes) scene.remove(m);
+      for (const mat of fx.mats) mat.dispose();
+      ks.bomberFx.splice(i, 1);
+    } else {
+      fx.update(k);
+    }
+  }
+
+  // 5) Render Top-Left Minimap (~25 Hz for silky performance)
+  ks.radarSweep = (ks.radarSweep + dt * 2.8) % (Math.PI * 2);
+  ks.minimapAccum += dt;
+  if (minimapCtx && ks.minimapAccum >= 0.04) {
+    ks.minimapAccum = 0;
+    const enemies = [];
+    if (ks.localHeliTime > 0) {
+      if (gameMode === 'ffa') {
+        for (const b of bots) {
+          if (b.alive) enemies.push({ x: b.pos.x, y: b.pos.y, z: b.pos.z, name: b.name });
+        }
+      } else if (gameMode === 'mp') {
+        for (const rp of remotePlayers.values()) {
+          if (rp.alive && rp.initialized) enemies.push({ x: rp.pos.x, y: rp.pos.y, z: rp.pos.z, name: rp.name });
+        }
+        const bList = isMpHost() ? bots : Array.from(remoteBots.values());
+        for (const b of bList) {
+          if (b.alive) enemies.push({ x: b.pos.x, y: b.pos.y, z: b.pos.z, name: b.name });
+        }
+      }
+    }
+    const ownHeli = ks.helis.find((h) => h.isLocalOwner);
+    renderMinimap(minimapCtx, DOM.minimapCanvas.width, DOM.minimapCanvas.height, {
+      playerPos: player.pos,
+      playerYaw: player.yaw,
+      radarActive: ks.localHeliTime > 0,
+      radarSweepAngle: ks.radarSweep,
+      enemies,
+      turrets: ks.turrets.map((t) => ({ x: t.pos.x, z: t.pos.z, isOwn: t.isLocalOwner })),
+      heliPos: ownHeli ? { x: ownHeli.mesh.root.position.x, z: ownHeli.mesh.root.position.z } : null,
+    });
+  }
 }
 
 // ============================================================================

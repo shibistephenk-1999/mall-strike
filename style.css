@@ -264,3 +264,214 @@ kbd {
 .sb-card th { font-size: 11px; color: var(--dim); letter-spacing: 0.1em; }
 .sb-card tr.me { background: rgba(0, 229, 255, 0.14); font-weight: 800; }
 .go-table { margin: 14px 0; text-align: left; }
+
+/* ============================================================================
+   TOP-LEFT TACTICAL MINIMAP & 3-5-8 KILLSTREAK HUD
+   ============================================================================ */
+.minimap-wrap {
+  position: relative;
+  width: 172px;
+  background: rgba(9, 14, 26, 0.9);
+  border: 1.5px solid rgba(56, 189, 248, 0.45);
+  border-radius: 12px;
+  padding: 2px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.minimap-wrap.radar-active {
+  border-color: rgba(52, 211, 153, 0.85);
+  box-shadow: 0 0 18px rgba(52, 211, 153, 0.35), 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+#minimap-canvas {
+  display: block;
+  width: 168px;
+  height: 168px;
+  border-radius: 9px;
+  background: #070d19;
+}
+
+.minimap-status {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  text-align: center;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 3px 5px;
+  border-radius: 6px;
+  background: rgba(9, 14, 26, 0.88);
+  color: #94a3b8;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.minimap-status.active {
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(6, 36, 28, 0.9);
+}
+
+.streak-alert {
+  position: fixed;
+  top: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 22px;
+  border-radius: 999px;
+  background: rgba(9, 14, 26, 0.94);
+  border: 1.5px solid rgba(251, 191, 36, 0.8);
+  color: #fef3c7;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  box-shadow: 0 0 28px rgba(251, 191, 36, 0.35);
+  pointer-events: none;
+  z-index: 25;
+  white-space: nowrap;
+}
+
+.streak-alert.danger {
+  border-color: rgba(244, 63, 94, 0.92);
+  color: #ffe4e6;
+  background: rgba(45, 8, 18, 0.94);
+  box-shadow: 0 0 34px rgba(244, 63, 94, 0.5);
+}
+
+.streak-dock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.streak-counter {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #94a3b8;
+  background: rgba(9, 14, 26, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.streak-counter strong {
+  color: #fbbf24;
+  font-size: 12px;
+  margin-left: 3px;
+}
+
+.streak-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.streak-slot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 146px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: rgba(9, 14, 26, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  opacity: 0.65;
+  transition: border-color 0.2s ease, opacity 0.2s ease, box-shadow 0.2s ease;
+}
+
+.streak-slot.ready {
+  opacity: 1;
+  border-color: rgba(56, 189, 248, 0.85);
+  background: rgba(12, 34, 58, 0.94);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
+}
+
+.streak-slot.ready[data-req="5"] {
+  border-color: rgba(251, 191, 36, 0.88);
+  background: rgba(48, 30, 8, 0.94);
+  box-shadow: 0 0 14px rgba(251, 191, 36, 0.35);
+}
+
+.streak-slot.ready[data-req="8"] {
+  border-color: rgba(244, 63, 94, 0.92);
+  background: rgba(52, 10, 22, 0.94);
+  box-shadow: 0 0 18px rgba(244, 63, 94, 0.48);
+}
+
+.streak-slot.active {
+  opacity: 1;
+  border-color: rgba(52, 211, 153, 0.9);
+  background: rgba(8, 42, 32, 0.94);
+}
+
+.sk-key {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.streak-slot.ready .sk-key {
+  background: #38bdf8;
+  color: #060b14;
+}
+
+.streak-slot.ready[data-req="5"] .sk-key {
+  background: #fbbf24;
+  color: #060b14;
+}
+
+.streak-slot.ready[data-req="8"] .sk-key {
+  background: #f43f5e;
+  color: #fff;
+}
+
+.sk-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+}
+
+.sk-name {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #e2e8f0;
+}
+
+.sk-state {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+}
+
+.streak-slot.ready .sk-state {
+  color: #7dd3fc;
+}
+
+.streak-slot.ready[data-req="5"] .sk-state {
+  color: #fde68a;
+}
+
+.streak-slot.ready[data-req="8"] .sk-state {
+  color: #fda4af;
+}
+
+.streak-slot.active .sk-state {
+  color: #34d399;
+}
