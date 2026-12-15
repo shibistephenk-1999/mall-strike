@@ -72,11 +72,12 @@ class Client:
 
 
 class Room:
-    def __init__(self, code: str, password: str, kill_limit: int, bot_count: int, host_id: str):
+    def __init__(self, code: str, password: str, kill_limit: int, bot_count: int, host_id: str, weapon_mode: str = "ar"):
         self.code = code
         self.password = password
         self.kill_limit = max(5, min(50, kill_limit))
         self.bot_count = max(0, min(8, bot_count))
+        self.weapon_mode = "sniper" if weapon_mode == "sniper" else "ar"
         self.host_id = host_id
         self.state = "lobby"
         self.clients = {}
@@ -113,6 +114,7 @@ class Room:
             "state": self.state,
             "killLimit": self.kill_limit,
             "bots": self.bot_count,
+            "weaponMode": self.weapon_mode,
             "players": self.roster(),
         }
 
@@ -189,6 +191,7 @@ async def handle_ws(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
                 bot_count = 4 if raw_bots is None or raw_bots == "" else int(raw_bots)
                 raw_kl = msg.get("killLimit")
                 kill_limit = 20 if raw_kl is None or raw_kl == "" else int(raw_kl)
+                raw_wm = str(msg.get("weaponMode") or "ar").lower()
                 code = gen_code()
                 r = Room(
                     code=code,
@@ -196,6 +199,7 @@ async def handle_ws(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
                     kill_limit=kill_limit,
                     bot_count=bot_count,
                     host_id=client.id,
+                    weapon_mode="sniper" if raw_wm == "sniper" else "ar",
                 )
                 r.clients[client.id] = client
                 rooms[code] = r
@@ -239,6 +243,7 @@ async def handle_ws(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
                         "state": r.state,
                         "bots": r.bot_count,
                         "killLimit": r.kill_limit,
+                        "weaponMode": r.weapon_mode,
                         "players": r.roster(),
                     },
                     exclude_id=client.id,
@@ -258,6 +263,8 @@ async def handle_ws(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
                     r.bot_count = max(0, min(8, int(msg["bots"])))
                 if "killLimit" in msg and msg["killLimit"] is not None:
                     r.kill_limit = max(5, min(50, int(msg["killLimit"])))
+                if "weaponMode" in msg and msg["weaponMode"] is not None:
+                    r.weapon_mode = "sniper" if str(msg["weaponMode"]).lower() == "sniper" else "ar"
                 await r.broadcast(r.lobby_payload("lobbyUpdate"))
 
             elif mtype == "startMatch" and client.room:

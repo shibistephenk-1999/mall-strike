@@ -43,6 +43,77 @@ const MAX_DECALS = 120;
 const NET_STATE_INTERVAL = 0.05; // 20 Hz
 const AIM_ASSIST_STRENGTH = 0.40; // Fixed 40% — cannot be raised past 40%
 
+const SCOPES = {
+  ar_reddot: { id: 'ar_reddot', weapon: 'ar', label: '1.4× RED DOT', fov: 56, sensMult: 0.72, overlay: false },
+  ar_2x: { id: 'ar_2x', weapon: 'ar', label: '2× HOLO', fov: 42, sensMult: 0.56, overlay: false },
+  ar_4x: { id: 'ar_4x', weapon: 'ar', label: '4× ACOG', fov: 28, sensMult: 0.38, overlay: 'acog' },
+  sn_4x: { id: 'sn_4x', weapon: 'sniper', label: '4× TACTICAL', fov: 26, sensMult: 0.36, overlay: 'acog' },
+  sn_8x: { id: 'sn_8x', weapon: 'sniper', label: '8× MIL-DOT', fov: 14, sensMult: 0.22, overlay: 'sniper' },
+  sn_12x: { id: 'sn_12x', weapon: 'sniper', label: '12× BALLISTIC', fov: 9.5, sensMult: 0.15, overlay: 'sniper' },
+};
+const AR_SCOPE_ORDER = ['ar_reddot', 'ar_2x', 'ar_4x'];
+const SNIPER_SCOPE_ORDER = ['sn_4x', 'sn_8x', 'sn_12x'];
+
+let weaponMode = 'ar'; // 'ar' | 'sniper' (ONLY SNIPER MODE)
+let selectedArScope = 'ar_reddot';
+let selectedSniperScope = 'sn_8x';
+
+function getWeaponStats() {
+  if (weaponMode === 'sniper') {
+    return {
+      name: 'AWM-X BOLT SNIPER',
+      magSize: 5,
+      fireInterval: 1.05,
+      reloadTime: 1.95,
+      dmgHead: 150,
+      dmgBody: 100,
+      dmgLimb: 75,
+    };
+  }
+  return {
+    name: 'M4-X TACTICAL AR',
+    magSize: MAG_SIZE,
+    fireInterval: FIRE_INTERVAL,
+    reloadTime: RELOAD_TIME,
+    dmgHead: DMG_HEAD,
+    dmgBody: DMG_BODY,
+    dmgLimb: DMG_LIMB,
+  };
+}
+
+function getActiveScope() {
+  const id = weaponMode === 'sniper' ? selectedSniperScope : selectedArScope;
+  return SCOPES[id] || (weaponMode === 'sniper' ? SCOPES.sn_8x : SCOPES.ar_reddot);
+}
+
+function applyWeaponAndScopeConfig() {
+  const stats = getWeaponStats();
+  const sc = getActiveScope();
+  weapon.setWeaponMode?.(weaponMode);
+  weapon.setScopeVisual?.(sc.id);
+  if (DOM.hudWeaponName) DOM.hudWeaponName.textContent = stats.name;
+  if (DOM.hudScopeBadge) DOM.hudScopeBadge.textContent = `${sc.label} · [C]`;
+  if (DOM.scopeMagTag) DOM.scopeMagTag.textContent = sc.label;
+  if (DOM.scopeOverlay) {
+    DOM.scopeOverlay.classList.toggle('acog-style', sc.overlay === 'acog');
+  }
+}
+
+function cycleActiveScope() {
+  if (weaponMode === 'sniper') {
+    const idx = SNIPER_SCOPE_ORDER.indexOf(selectedSniperScope);
+    selectedSniperScope = SNIPER_SCOPE_ORDER[(idx + 1) % SNIPER_SCOPE_ORDER.length];
+    if (DOM.inpSniperScope) DOM.inpSniperScope.value = selectedSniperScope;
+  } else {
+    const idx = AR_SCOPE_ORDER.indexOf(selectedArScope);
+    selectedArScope = AR_SCOPE_ORDER[(idx + 1) % AR_SCOPE_ORDER.length];
+    if (DOM.inpArScope) DOM.inpArScope.value = selectedArScope;
+  }
+  applyWeaponAndScopeConfig();
+  const sc = getActiveScope();
+  triggerKillBanner(`SCOPE: ${sc.label}`, false);
+}
+
 const BOT_CALLSIGNS = ['VIPER', 'REAPER', 'FROST', 'BLAZE', 'SPECTRE', 'KOBRA', 'HAWK', 'NOVA'];
 const BOT_COLORS = ['#ef4444', '#f97316', '#a855f7', '#ec4899', '#eab308', '#14b8a6', '#f43f5e', '#84cc16'];
 
@@ -67,7 +138,11 @@ const DOM = {
   inpMpBots: $('inp-mp-bots'),
   mpBotsVal: $('mp-bots-val'),
   btnPlayFfa: $('btn-play-ffa'),
+  btnPlaySniper: $('btn-play-sniper'),
   btnPlayTrain: $('btn-play-train'),
+  inpWeaponMode: $('inp-weapon-mode'),
+  inpArScope: $('inp-ar-scope'),
+  inpSniperScope: $('inp-sniper-scope'),
   inpRoomCode: $('inp-room-code'),
   inpRoomPass: $('inp-room-pass'),
   btnCreateRoom: $('btn-create-room'),
@@ -81,6 +156,7 @@ const DOM = {
   lobbyHostControls: $('lobby-host-controls'),
   lobbyBots: $('lobby-bots'),
   lobbyBotsVal: $('lobby-bots-val'),
+  lobbyWeaponMode: $('lobby-weapon-mode'),
   lobbyKills: $('lobby-kills'),
   lobbyGuestSummary: $('lobby-guest-summary'),
   lobbyStatus: $('lobby-status'),
@@ -111,6 +187,11 @@ const DOM = {
   skStateTurret: $('sk-state-turret'),
   skStateBomber: $('sk-state-bomber'),
 
+  scopeOverlay: $('scope-overlay'),
+  scopeMagTag: $('scope-mag-tag'),
+  scopeRangeTag: $('scope-range-tag'),
+  hudWeaponName: $('hud-weapon-name'),
+  hudScopeBadge: $('hud-scope-badge'),
   crosshair: $('crosshair'),
   hitmarker: $('hitmarker'),
   knifePrompt: $('knife-prompt'),
@@ -1209,7 +1290,7 @@ function spawnLocalPlayer(firstSpawn = false) {
   player.hp = 100;
   player.alive = true;
   player.respawnTimer = 0;
-  player.ammo = MAG_SIZE;
+  player.ammo = getWeaponStats().magSize;
   player.reloading = false;
   player.reloadTimer = 0;
   player.fireCooldown = 0;
@@ -1250,6 +1331,9 @@ function killLocalPlayer(killerName, isHeadshot) {
   player.reloading = false;
   mouseDownL = false;
   mouseDownR = false;
+  weapon.setScopedOverlayHidden?.(false);
+  if (DOM.scopeOverlay) DOM.scopeOverlay.classList.add('hidden');
+  DOM.crosshair.classList.remove('hidden');
   if (DOM.knifePrompt) DOM.knifePrompt.classList.add('hidden');
   updateHudHp();
   updateHudAmmo();
@@ -1647,12 +1731,18 @@ function updateBots(dt) {
         b.fireCooldown -= dt;
         if (b.fireCooldown <= 0) {
           botFireAtTarget(b, b.target, dist);
-          b.burstLeft--;
-          if (b.burstLeft <= 0) {
-            b.burstLeft = 3 + Math.floor(Math.random() * 3);
-            b.burstPause = 0.35 + Math.random() * 0.3;
+          if (weaponMode === 'sniper') {
+            b.burstLeft = 1;
+            b.burstPause = 0.75 + Math.random() * 0.45;
+            b.fireCooldown = 1.05 + Math.random() * 0.35;
+          } else {
+            b.burstLeft--;
+            if (b.burstLeft <= 0) {
+              b.burstLeft = 3 + Math.floor(Math.random() * 3);
+              b.burstPause = 0.35 + Math.random() * 0.3;
+            }
+            b.fireCooldown = 0.16 + Math.random() * 0.07;
           }
-          b.fireCooldown = 0.16 + Math.random() * 0.07;
         }
       }
     } else {
@@ -1742,7 +1832,7 @@ function botFireAtTarget(bot, target, dist) {
     aimPoint.z += (Math.random() - 0.5) * 1.4;
   }
 
-  spawnTracer(muzzle, aimPoint, false, true);
+  spawnTracer(muzzle, aimPoint, weaponMode === 'sniper', true);
   if (gameMode === 'mp') {
     wsSend({
       type: 'shot',
@@ -1752,14 +1842,15 @@ function botFireAtTarget(bot, target, dist) {
       hx: +aimPoint.x.toFixed(2),
       hy: +aimPoint.y.toFixed(2),
       hz: +aimPoint.z.toFixed(2),
-      hs: false,
+      hs: weaponMode === 'sniper',
     });
   }
 
   // Play distant gunshot sound if close to player
   const distToPlayer = bot.pos.distanceTo(player.pos);
-  if (distToPlayer < 28 && Math.random() < 0.7) {
-    weapon.audio?.gunshot?.(false);
+  if (distToPlayer < 32 && Math.random() < (weaponMode === 'sniper' ? 0.95 : 0.7)) {
+    if (weaponMode === 'sniper') weapon.audio?.sniperShot?.(false);
+    else weapon.audio?.gunshot?.(false);
   }
 
   if (!didHit) return;
@@ -1958,9 +2049,10 @@ function startKnifeAction() {
 }
 
 function startReload() {
-  if (player.reloading || player.ammo >= MAG_SIZE || !player.alive || player.knifeExec) return;
+  const stats = getWeaponStats();
+  if (player.reloading || player.ammo >= stats.magSize || !player.alive || player.knifeExec) return;
   player.reloading = true;
-  player.reloadTimer = RELOAD_TIME;
+  player.reloadTimer = stats.reloadTime;
   weapon.startReloadSound?.();
   updateHudAmmo();
 }
@@ -1968,8 +2060,9 @@ function startReload() {
 function fireLocalWeapon() {
   if (!player.alive || player.reloading || player.ammo <= 0) return;
 
+  const wStats = getWeaponStats();
   player.ammo--;
-  player.fireCooldown = FIRE_INTERVAL;
+  player.fireCooldown = wStats.fireInterval;
   updateHudAmmo();
 
   // weapon.triggerShot() also plays the crisp local M4 gunshot audio
@@ -2106,7 +2199,7 @@ function fireLocalWeapon() {
       const eType = obj.userData.entityType;
       const eId = obj.userData.entityId;
       isHeadshotHit = hb === 'head';
-      const baseDmg = isHeadshotHit ? DMG_HEAD : hb === 'body' ? DMG_BODY : DMG_LIMB;
+      const baseDmg = isHeadshotHit ? wStats.dmgHead : hb === 'body' ? wStats.dmgBody : wStats.dmgLimb;
       const dmg = wallbangWindows > 0 && !isHeadshotHit
         ? Math.max(12, Math.round(baseDmg * Math.pow(0.8, Math.min(wallbangWindows, 2))))
         : baseDmg;
@@ -2343,6 +2436,10 @@ function applyLobbyPayload(msg) {
   if (msg.bots !== undefined && msg.bots !== null) {
     mpBotCount = clamp(Math.floor(Number(msg.bots) || 0), 0, 8);
   }
+  if (msg.weaponMode) {
+    weaponMode = msg.weaponMode === 'sniper' ? 'sniper' : 'ar';
+    if (DOM.inpWeaponMode) DOM.inpWeaponMode.value = weaponMode;
+  }
   if (Array.isArray(msg.players)) {
     syncRemoteRoster(msg.players);
   }
@@ -2388,11 +2485,16 @@ function renderLobby(customError = null) {
     if (document.activeElement !== DOM.lobbyKills) {
       DOM.lobbyKills.value = String(killLimit);
     }
+    if (DOM.lobbyWeaponMode && document.activeElement !== DOM.lobbyWeaponMode) {
+      DOM.lobbyWeaponMode.value = weaponMode;
+    }
   } else {
     const hostPlayer = mpRoster.find((p) => p.id === mpHostId);
     const hostName = hostPlayer ? hostPlayer.name : 'Host';
+    const modeLabel = weaponMode === 'sniper' ? 'ONLY SNIPER (AWM-X)' : 'Standard (M4-X AR)';
     DOM.lobbyGuestSummary.innerHTML =
       `<div><strong>Host:</strong> ${escapeHtml(hostName)}</div>` +
+      `<div><strong>Weapon Mode:</strong> ${modeLabel}</div>` +
       `<div><strong>AI Bots:</strong> ${mpBotCount}</div>` +
       `<div><strong>Kill Limit:</strong> First to ${killLimit} Kills</div>` +
       `<div style="margin-top:6px;color:#94a3b8;">Only the Host can edit settings and start once everyone is Ready.</div>`;
@@ -2437,6 +2539,9 @@ function enterLobby(playersList = null) {
   if (currentMapKey !== 'mall') {
     loadMap('mall');
   }
+  weapon.setScopedOverlayHidden?.(false);
+  if (DOM.scopeOverlay) DOM.scopeOverlay.classList.add('hidden');
+  DOM.crosshair.classList.remove('hidden');
   weapon.setVisible(false);
   camera.fov = FOV_HIP;
   camera.updateProjectionMatrix();
@@ -2637,8 +2742,9 @@ function connectAndSendRoom(actionPayload) {
         const h = new THREE.Vector3(msg.hx || 0, msg.hy || 1.4, msg.hz || 0);
         spawnTracer(o, h, !!msg.hs, true);
         spawnSparks(h, null, false, !!msg.hs);
-        if (o.distanceTo(player.pos) < 32) {
-          weapon.audio?.gunshot?.(false);
+        if (o.distanceTo(player.pos) < 34) {
+          if (weaponMode === 'sniper') weapon.audio?.sniperShot?.(false);
+          else weapon.audio?.gunshot?.(false);
         }
         break;
       }
@@ -2864,6 +2970,13 @@ function startMatch(mode, initialRoster = null) {
   clearRemoteBots();
   clearTrainingDummies();
 
+  if (mode !== 'mp' && DOM.inpWeaponMode) {
+    weaponMode = DOM.inpWeaponMode.value === 'sniper' ? 'sniper' : 'ar';
+  }
+  if (DOM.inpArScope) selectedArScope = DOM.inpArScope.value || 'ar_reddot';
+  if (DOM.inpSniperScope) selectedSniperScope = DOM.inpSniperScope.value || 'sn_8x';
+  applyWeaponAndScopeConfig();
+
   if (mode === 'training') {
     loadMap('training');
     trainingStats.hits = 0;
@@ -2872,7 +2985,7 @@ function startMatch(mode, initialRoster = null) {
     updateTrainingHud();
     spawnTrainingDummies();
 
-    DOM.hudModeBadge.textContent = 'AIM & RECOIL TRAINING';
+    DOM.hudModeBadge.textContent = weaponMode === 'sniper' ? 'SNIPER TRAINING RANGE' : 'AIM & RECOIL TRAINING';
     DOM.hudRoomBadge.classList.add('hidden');
     DOM.hudTrainStats.classList.remove('hidden');
   } else if (mode === 'ffa') {
@@ -2885,7 +2998,9 @@ function startMatch(mode, initialRoster = null) {
     const botCount = parseInt(DOM.inpBots.value, 10) || 5;
     spawnBots(botCount);
 
-    DOM.hudModeBadge.textContent = `MALL FFA · FIRST TO ${killLimit}`;
+    DOM.hudModeBadge.textContent = weaponMode === 'sniper'
+      ? `ONLY SNIPER FFA · FIRST TO ${killLimit}`
+      : `MALL FFA · FIRST TO ${killLimit}`;
     DOM.hudRoomBadge.classList.add('hidden');
     DOM.hudTrainStats.classList.add('hidden');
   } else if (mode === 'mp') {
@@ -2899,7 +3014,8 @@ function startMatch(mode, initialRoster = null) {
       spawnBots(mpBotCount);
     }
 
-    DOM.hudModeBadge.textContent = `MULTIPLAYER FFA · ${mpBotCount} BOTS · FIRST TO ${killLimit}`;
+    const modeTag = weaponMode === 'sniper' ? 'ONLY SNIPER MP' : 'MULTIPLAYER FFA';
+    DOM.hudModeBadge.textContent = `${modeTag} · ${mpBotCount} BOTS · FIRST TO ${killLimit}`;
     DOM.hudRoomCode.textContent = currentRoomCode;
     DOM.hudRoomBadge.classList.remove('hidden');
     DOM.hudTrainStats.classList.add('hidden');
@@ -2939,6 +3055,9 @@ function returnToMenu(statusMsg = 'Ready — Click any mode to lock mouse and pl
   if (currentMapKey !== 'mall') {
     loadMap('mall');
   }
+  weapon.setScopedOverlayHidden?.(false);
+  if (DOM.scopeOverlay) DOM.scopeOverlay.classList.add('hidden');
+  DOM.crosshair.classList.remove('hidden');
   weapon.setVisible(false);
   camera.fov = FOV_HIP;
   camera.updateProjectionMatrix();
@@ -3057,7 +3176,7 @@ function updatePlayer(dt) {
     player.reloadTimer -= dt;
     if (player.reloadTimer <= 0) {
       player.reloading = false;
-      player.ammo = MAG_SIZE;
+      player.ammo = getWeaponStats().magSize;
       updateHudAmmo();
     }
   }
@@ -3229,11 +3348,28 @@ function updatePlayer(dt) {
   camera.position.set(player.pos.x, player.pos.y + EYE_HEIGHT, player.pos.z);
   camera.rotation.set(player.pitch, player.yaw, 0);
 
-  const targetFov = isAds ? FOV_ADS : FOV_HIP;
+  const activeScope = getActiveScope();
+  const targetFov = isAds ? activeScope.fov : FOV_HIP;
   if (Math.abs(player.currentFov - targetFov) > 0.05) {
     player.currentFov = lerp(player.currentFov, targetFov, 1 - Math.exp(-16 * dt));
     camera.fov = player.currentFov;
     camera.updateProjectionMatrix();
+  }
+
+  // Optical Long-Range Scope Lens Overlay (4x ACOG / 8x Mil-Dot / 12x Ballistic)
+  const showOpticalLens = isAds && Boolean(activeScope.overlay) && player.currentFov < FOV_HIP - 12;
+  if (DOM.scopeOverlay) {
+    DOM.scopeOverlay.classList.toggle('hidden', !showOpticalLens);
+  }
+  DOM.crosshair.classList.toggle('hidden', showOpticalLens);
+  weapon.setScopedOverlayHidden?.(showOpticalLens);
+  if (showOpticalLens && DOM.scopeRangeTag && currentMap) {
+    _raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+    _raycaster.near = 0.2;
+    _raycaster.far = 120;
+    const rh = _raycaster.intersectObjects(currentMap.shootables, false);
+    const d = rh.length ? rh[0].distance : 99;
+    DOM.scopeRangeTag.textContent = `DIST: ${d.toFixed(1)}m`;
   }
 
   // Dynamic Crosshair Spread
@@ -3262,7 +3398,7 @@ function updatePlayer(dt) {
   }
 
   // Update 1st-Person AR-15 Viewmodel (never cant sideways while firing!)
-  const reloadProgress = player.reloading ? clamp(1 - player.reloadTimer / RELOAD_TIME, 0, 1) : 0;
+  const reloadProgress = player.reloading ? clamp(1 - player.reloadTimer / getWeaponStats().reloadTime, 0, 1) : 0;
   weapon.update(dt, {
     moving: horizSpeed > 0.5 && player.grounded,
     speed: horizSpeed,
@@ -3326,6 +3462,30 @@ DOM.btnPlayFfa.addEventListener('click', () => {
   startMatch('ffa');
 });
 
+if (DOM.btnPlaySniper) {
+  DOM.btnPlaySniper.addEventListener('click', () => {
+    weaponMode = 'sniper';
+    if (DOM.inpWeaponMode) DOM.inpWeaponMode.value = 'sniper';
+    startMatch('ffa');
+  });
+}
+
+if (DOM.inpWeaponMode) {
+  DOM.inpWeaponMode.addEventListener('change', () => {
+    weaponMode = DOM.inpWeaponMode.value === 'sniper' ? 'sniper' : 'ar';
+  });
+}
+if (DOM.inpArScope) {
+  DOM.inpArScope.addEventListener('change', () => {
+    selectedArScope = DOM.inpArScope.value || 'ar_reddot';
+  });
+}
+if (DOM.inpSniperScope) {
+  DOM.inpSniperScope.addEventListener('change', () => {
+    selectedSniperScope = DOM.inpSniperScope.value || 'sn_8x';
+  });
+}
+
 DOM.btnPlayTrain.addEventListener('click', () => {
   startMatch('training');
 });
@@ -3335,6 +3495,8 @@ DOM.btnCreateRoom.addEventListener('click', () => {
   weapon.audio?.unlock?.();
   const parsedBots = parseInt(DOM.inpMpBots.value, 10);
   const botsReq = Number.isFinite(parsedBots) ? clamp(parsedBots, 0, 8) : 4;
+  const wm = DOM.inpWeaponMode && DOM.inpWeaponMode.value === 'sniper' ? 'sniper' : 'ar';
+  weaponMode = wm;
   connectAndSendRoom({
     type: 'createRoom',
     name: player.name,
@@ -3342,6 +3504,7 @@ DOM.btnCreateRoom.addEventListener('click', () => {
     password: DOM.inpRoomPass.value || '',
     killLimit: 20,
     bots: botsReq,
+    weaponMode: wm,
   });
 });
 
@@ -3377,15 +3540,24 @@ DOM.lobbyBots.addEventListener('input', () => {
   const n = parseInt(DOM.lobbyBots.value, 10);
   mpBotCount = Number.isFinite(n) ? clamp(n, 0, 8) : 4;
   DOM.lobbyBotsVal.textContent = String(mpBotCount);
-  wsSend({ type: 'configure', bots: mpBotCount, killLimit });
+  wsSend({ type: 'configure', bots: mpBotCount, killLimit, weaponMode });
 });
 
 DOM.lobbyKills.addEventListener('change', () => {
   if (!isLobbyHost()) return;
   const kl = parseInt(DOM.lobbyKills.value, 10);
   killLimit = Number.isFinite(kl) ? clamp(kl, 5, 50) : 20;
-  wsSend({ type: 'configure', bots: mpBotCount, killLimit });
+  wsSend({ type: 'configure', bots: mpBotCount, killLimit, weaponMode });
 });
+
+if (DOM.lobbyWeaponMode) {
+  DOM.lobbyWeaponMode.addEventListener('change', () => {
+    if (!isLobbyHost()) return;
+    weaponMode = DOM.lobbyWeaponMode.value === 'sniper' ? 'sniper' : 'ar';
+    if (DOM.inpWeaponMode) DOM.inpWeaponMode.value = weaponMode;
+    wsSend({ type: 'configure', bots: mpBotCount, killLimit, weaponMode });
+  });
+}
 
 DOM.btnLobbyReady.addEventListener('click', () => {
   const me = mpRoster.find((p) => p.id === myNetId);
@@ -3458,7 +3630,7 @@ document.addEventListener('mousemove', (e) => {
   }
 
   const sens = parseFloat(DOM.inpSens.value) || 1.0;
-  const adsMult = mouseDownR && !player.reloading ? 0.62 : 1.0;
+  const adsMult = mouseDownR && !player.reloading ? getActiveScope().sensMult : 1.0;
   const frictionMult = 1 - clamp((player.aimAssistWeight || 0) * 0.42, 0, 0.42);
   const scale = 0.0020 * sens * adsMult * frictionMult;
 
@@ -3503,6 +3675,9 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code === 'KeyR' && pointerLocked && !matchEnded) {
     startReload();
+  }
+  if (e.code === 'KeyC' && !e.repeat && !matchEnded && gameMode !== 'menu' && gameMode !== 'lobby') {
+    cycleActiveScope();
   }
   if ((e.code === 'KeyE' || e.code === 'KeyV') && !e.repeat && pointerLocked && !matchEnded) {
     startKnifeAction();

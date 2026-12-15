@@ -17,7 +17,7 @@
           <span class="kicker">TACTICAL 3D ARENA FPS // FREE-FOR-ALL</span>
           <h1>MALL<span>STRIKE</span></h1>
         </div>
-        <span class="weapon-chip">AR-15 FULL-AUTO · 1-TAP HEADSHOTS</span>
+        <span class="weapon-chip">M4-X AR · ONLY SNIPER MODE · CUSTOM SCOPES</span>
       </div>
 
       <div class="profile-row">
@@ -35,6 +35,32 @@
         </label>
       </div>
 
+      <div class="loadout-row">
+        <label class="field">
+          <span>Match Mode</span>
+          <select id="inp-weapon-mode" class="lobby-select">
+            <option value="ar" selected>Standard (M4-X AR)</option>
+            <option value="sniper">ONLY SNIPER (All AWM-X)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>AR Scope</span>
+          <select id="inp-ar-scope" class="lobby-select">
+            <option value="ar_reddot" selected>1.4× Red Dot</option>
+            <option value="ar_2x">2× Holo Sight</option>
+            <option value="ar_4x">4× Tactical ACOG</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Sniper Long-Range Scope</span>
+          <select id="inp-sniper-scope" class="lobby-select">
+            <option value="sn_4x">4× Tactical Quick-Scope</option>
+            <option value="sn_8x" selected>8× Mil-Dot Long-Range</option>
+            <option value="sn_12x">12× Ballistic Extreme</option>
+          </select>
+        </label>
+      </div>
+
       <div class="mode-grid">
         <div class="mode-box">
           <h3>FFA MALL ARENA (OFFLINE / BOTS)</h3>
@@ -43,7 +69,10 @@
             <span>AI Opponents: <strong id="bots-val">5</strong></span>
             <input id="inp-bots" type="range" min="1" max="8" step="1" value="5">
           </label>
-          <button id="btn-play-ffa" class="btn btn-primary">PLAY MALL FFA</button>
+          <div class="ffa-btn-row">
+            <button id="btn-play-ffa" class="btn btn-primary">PLAY MALL FFA</button>
+            <button id="btn-play-sniper" class="btn btn-gold">ONLY SNIPER FFA</button>
+          </div>
         </div>
 
         <div class="mode-box accent">
@@ -81,7 +110,8 @@
         <span><kbd>Shift</kbd> Sprint</span>
         <span><kbd>E</kbd> / <kbd>V</kbd> Knife Stab</span>
         <span><kbd>LMB</kbd> Full-Auto AR</span>
-        <span><kbd>RMB</kbd> ADS Zoom</span>
+        <span><kbd>RMB</kbd> Scope Zoom</span>
+        <span><kbd>C</kbd> Switch Scope</span>
         <span><kbd>R</kbd> Reload</span>
         <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Killstreaks</span>
         <span><kbd>Tab</kbd> Scoreboard</span>
@@ -116,6 +146,13 @@
             <label class="field">
               <span>AI Bots in Match: <strong id="lobby-bots-val">4</strong></span>
               <input id="lobby-bots" type="range" min="0" max="8" step="1" value="4">
+            </label>
+            <label class="field">
+              <span>Weapon Mode (Everyone)</span>
+              <select id="lobby-weapon-mode" class="lobby-select">
+                <option value="ar" selected>Standard (M4-X AR)</option>
+                <option value="sniper">ONLY SNIPER (All AWM-X)</option>
+              </select>
             </label>
             <label class="field">
               <span>Kill Limit</span>
@@ -164,6 +201,41 @@
     <!-- TOP RIGHT: KILLFEED -->
     <div id="hud-killfeed" class="killfeed"></div>
 
+    <!-- OPTICAL LONG-RANGE SCOPE OVERLAY (4x ACOG / 8x MIL-DOT / 12x BALLISTIC) -->
+    <div id="scope-overlay" class="scope-overlay hidden">
+      <div class="scope-lens">
+        <svg id="scope-svg" class="scope-svg" viewBox="0 0 600 600" aria-hidden="true">
+          <!-- Outer fine ring -->
+          <circle cx="300" cy="300" r="292" fill="none" stroke="rgba(56,189,248,0.35)" stroke-width="2"/>
+          <!-- Main thin crosshairs -->
+          <line x1="8" y1="300" x2="274" y2="300" stroke="rgba(15,23,42,0.92)" stroke-width="1.6"/>
+          <line x1="326" y1="300" x2="592" y2="300" stroke="rgba(15,23,42,0.92)" stroke-width="1.6"/>
+          <line x1="300" y1="8" x2="300" y2="274" stroke="rgba(15,23,42,0.92)" stroke-width="1.6"/>
+          <line x1="300" y1="326" x2="300" y2="592" stroke="rgba(15,23,42,0.92)" stroke-width="1.6"/>
+          <!-- Heavy outer duplex bars -->
+          <line x1="8" y1="300" x2="155" y2="300" stroke="#020617" stroke-width="6"/>
+          <line x1="445" y1="300" x2="592" y2="300" stroke="#020617" stroke-width="6"/>
+          <line x1="300" y1="455" x2="300" y2="592" stroke="#020617" stroke-width="6"/>
+          <!-- Fine center hairline -->
+          <line x1="274" y1="300" x2="326" y2="300" stroke="rgba(244,63,94,0.85)" stroke-width="1.2"/>
+          <line x1="300" y1="274" x2="300" y2="326" stroke="rgba(244,63,94,0.85)" stroke-width="1.2"/>
+          <!-- Illuminated center dot -->
+          <circle cx="300" cy="300" r="3" fill="#ff3b5c"/>
+          <!-- Mil-dot windage & elevation stadia ticks -->
+          <g id="scope-mildots" stroke="#020617" fill="#020617">
+            <circle cx="255" cy="300" r="2.6"/><circle cx="215" cy="300" r="2.6"/><circle cx="175" cy="300" r="2.6"/>
+            <circle cx="345" cy="300" r="2.6"/><circle cx="385" cy="300" r="2.6"/><circle cx="425" cy="300" r="2.6"/>
+            <circle cx="300" cy="255" r="2.6"/><circle cx="300" cy="215" r="2.6"/>
+            <line x1="286" y1="340" x2="314" y2="340" stroke-width="2"/>
+            <line x1="282" y1="380" x2="318" y2="380" stroke-width="2"/>
+            <line x1="276" y1="420" x2="324" y2="420" stroke-width="2.2"/>
+          </g>
+        </svg>
+        <div id="scope-mag-tag" class="scope-mag-tag">8× MIL-DOT</div>
+        <div id="scope-range-tag" class="scope-range-tag">DIST: --.-m</div>
+      </div>
+    </div>
+
     <!-- CENTER DYNAMIC CROSSHAIR + HITMARKER -->
     <div id="crosshair" class="crosshair">
       <span class="ch-line top"></span>
@@ -186,7 +258,7 @@
     <div id="lock-prompt" class="lock-prompt hidden">
       <div class="lock-box">
         <h2 id="lock-title">CLICK TO LOCK AIM</h2>
-        <p id="lock-sub">WASD Move · Shift Sprint · E/V Knife · 1/2/3 Killstreaks · LMB Fire · RMB Zoom · R Reload</p>
+        <p id="lock-sub">WASD Move · Shift Sprint · E/V Knife · C Scope · 1/2/3 Killstreaks · LMB Fire · RMB Zoom · R Reload</p>
         <div class="lock-btns">
           <button id="btn-resume-play" class="btn btn-primary">RESUME</button>
           <button id="btn-exit-menu" class="btn btn-secondary">MAIN MENU</button>
@@ -237,7 +309,8 @@
           </div>
         </div>
       </div>
-      <div class="weapon-name">M4-X TACTICAL AR</div>
+      <div id="hud-weapon-name" class="weapon-name">M4-X TACTICAL AR</div>
+      <div id="hud-scope-badge" class="scope-hud-badge">1.4× RED DOT · [C]</div>
       <div class="ammo-row">
         <strong id="hud-ammo">30</strong>
         <span class="ammo-sep">/</span>

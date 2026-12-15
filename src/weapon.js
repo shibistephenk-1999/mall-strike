@@ -766,9 +766,65 @@ function createProceduralAudio() {
     }
   }
 
+  function sniperShot(isLocal = true) {
+    const ac = unlock();
+    if (!ac || !masterBus) return;
+    const t = ac.currentTime;
+    const vol = isLocal ? 0.95 : 0.42;
+
+    // 1) Heavy .338 Lapua supersonic crack
+    const crack = createNoiseSource(false);
+    if (crack) {
+      const bp = ac.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1400, t);
+      bp.Q.setValueAtTime(0.7, t);
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(1.15 * vol, t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+      crack.src.connect(bp).connect(g).connect(masterBus);
+      crack.src.start(t, crack.offset, 0.3);
+    }
+
+    // 2) Deep sub-bass sniper cannon thump
+    const osc = ac.createOscillator();
+    const og = ac.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(145, t);
+    osc.frequency.exponentialRampToValueAtTime(34, t + 0.26);
+    og.gain.setValueAtTime(0.9 * vol, t);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+    osc.connect(og).connect(masterBus);
+    osc.start(t);
+    osc.stop(t + 0.34);
+
+    // 3) Crisp bolt-action chambering click-clack (local player only)
+    if (isLocal) {
+      [
+        { dt: 0.36, f: 1150, d: 0.045 },
+        { dt: 0.48, f: 780, d: 0.05 },
+        { dt: 0.62, f: 1420, d: 0.045 },
+      ].forEach(({ dt, f, d }) => {
+        const b = ac.createOscillator();
+        const bg = ac.createGain();
+        b.type = 'square';
+        b.frequency.setValueAtTime(f, t + dt);
+        b.frequency.exponentialRampToValueAtTime(f * 0.65, t + dt + d);
+        bg.gain.setValueAtTime(0.0001, t + dt);
+        bg.gain.linearRampToValueAtTime(0.14, t + dt + 0.005);
+        bg.gain.exponentialRampToValueAtTime(0.0001, t + dt + d);
+        b.connect(bg).connect(masterBus);
+        b.start(t + dt);
+        b.stop(t + dt + d + 0.01);
+      });
+    }
+  }
+
   return {
     unlock,
     gunshot,
+    sniperShot,
     headshot,
     hitmarker,
     kill,
@@ -1067,6 +1123,74 @@ export function createWeaponSystem(camera) {
   const reticleMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.044, 0.044), matReticle);
   reticleMesh.position.set(0, dotY, opticZ);
   opticGroup.add(reticleMesh);
+
+  // 3b) Tactical 4x ACOG Scope Tube (mounted on AR when 4x ACOG scope is selected)
+  const acogGroup = new THREE.Group();
+  acogGroup.name = 'M4X_AcogScope';
+  acogGroup.visible = false;
+  riflePivot.add(acogGroup);
+  addBox(acogGroup, 0.032, 0.018, 0.072, 0, 0.104, opticZ - 0.004, matDarkMetal);
+  addCyl(acogGroup, 0.021, 0.018, 0.145, 14, 0, 0.135, opticZ - 0.015, matReceiver, Math.PI * 0.5, 0, 0);
+  addCyl(acogGroup, 0.025, 0.021, 0.036, 14, 0, 0.135, opticZ - 0.095, matDarkMetal, Math.PI * 0.5, 0, 0);
+  addCyl(acogGroup, 0.023, 0.021, 0.028, 14, 0, 0.135, opticZ + 0.062, matPolymerSmooth, Math.PI * 0.5, 0, 0);
+  addBox(acogGroup, 0.006, 0.006, 0.048, 0, 0.16, opticZ - 0.01, matRedAccent); // Fiber-optic top strip
+
+  // 3c) AWM-X Bolt-Action Tactical Sniper Conversion Kit (long barrel, big scope, bipod, bolt!)
+  const sniperKitGroup = new THREE.Group();
+  sniperKitGroup.name = 'AWMX_SniperKit';
+  sniperKitGroup.visible = false;
+  riflePivot.add(sniperKitGroup);
+  const matSniperChassis = new THREE.MeshStandardMaterial({ color: 0x3b4938, metalness: 0.32, roughness: 0.65 }); // Classic tactical olive-drab chassis!
+  const matScopeLens = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 });
+
+  // Heavy tactical olive sniper chassis sleeve & cheek rest
+  addBox(sniperKitGroup, 0.054, 0.072, 0.25, 0, 0.038, 0.01, matSniperChassis);
+  addBox(sniperKitGroup, 0.044, 0.032, 0.11, 0, 0.088, 0.19, matPolymerSmooth); // Adjustable cheek riser
+  // Extended fluted precision sniper barrel + chunky rectangular muzzle brake
+  addCyl(sniperKitGroup, 0.014, 0.017, 0.34, 14, 0, 0.064, -0.46, matSteelBarrel, Math.PI * 0.5, 0, 0);
+  addBox(sniperKitGroup, 0.036, 0.028, 0.072, 0, 0.064, -0.64, matDarkMetal); // Heavy muzzle brake
+  // Folded precision sniper bipod under handguard
+  for (const s of [-1, 1]) {
+    addCyl(sniperKitGroup, 0.006, 0.006, 0.17, 8, s * 0.032, 0.022, -0.34, matDarkMetal, Math.PI * 0.5, 0, 0);
+  }
+  // Oversized tactical bolt handle on right flank
+  const sniperBoltHandle = new THREE.Group();
+  sniperBoltHandle.position.set(0.032, 0.068, 0.06);
+  addCyl(sniperBoltHandle, 0.0055, 0.0055, 0.038, 8, 0.014, -0.006, 0, matSteelBarrel, 0, 0, Math.PI * 0.42);
+  const boltKnob = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 10), matDarkMetal);
+  boltKnob.position.set(0.032, -0.014, 0);
+  sniperBoltHandle.add(boltKnob);
+  sniperKitGroup.add(sniperBoltHandle);
+
+  // High-magnification Long-Range Sniper Scope Tube (mounted high on twin tactical rings)
+  const sniperScopeGroup = new THREE.Group();
+  sniperKitGroup.add(sniperScopeGroup);
+  addBox(sniperScopeGroup, 0.032, 0.026, 0.018, 0, 0.112, 0.055, matDarkMetal);
+  addBox(sniperScopeGroup, 0.032, 0.026, 0.018, 0, 0.112, -0.055, matDarkMetal);
+  addCyl(sniperScopeGroup, 0.018, 0.018, 0.25, 14, 0, 0.142, -0.01, matDarkMetal, Math.PI * 0.5, 0, 0); // Main tube
+  addCyl(sniperScopeGroup, 0.028, 0.019, 0.075, 16, 0, 0.142, -0.165, matReceiver, Math.PI * 0.5, 0, 0); // Front objective bell
+  addCyl(sniperScopeGroup, 0.025, 0.025, 0.006, 16, 0, 0.142, -0.201, matScopeLens, Math.PI * 0.5, 0, 0); // Sapphire front glass
+  addCyl(sniperScopeGroup, 0.022, 0.019, 0.052, 14, 0, 0.142, 0.132, matPolymerSmooth, Math.PI * 0.5, 0, 0); // Rear eyepiece
+  // Elevation & windage adjustment turrets
+  addCyl(sniperScopeGroup, 0.011, 0.011, 0.024, 10, 0, 0.168, -0.005, matSteelBarrel, 0, 0, 0);
+  addCyl(sniperScopeGroup, 0.010, 0.010, 0.022, 10, 0.024, 0.142, -0.005, matSteelBarrel, 0, 0, Math.PI * 0.5);
+
+  let currentWeaponMode = 'ar';
+  let currentScopeId = 'ar_reddot';
+  let hiddenForScopeOverlay = false;
+
+  function applyWeaponVisuals() {
+    const isSniper = currentWeaponMode === 'sniper';
+    sniperKitGroup.visible = isSniper;
+    opticGroup.visible = !isSniper && currentScopeId !== 'ar_4x';
+    acogGroup.visible = !isSniper && currentScopeId === 'ar_4x';
+    muzzleAnchor.position.set(0, 0.064, isSniper ? -0.68 : -0.336);
+    if (isSniper) {
+      // Scale scope objective slightly larger for 8x / 12x long-range optics!
+      const sScale = currentScopeId === 'sn_12x' ? 1.16 : currentScopeId === 'sn_8x' ? 1.06 : 0.94;
+      sniperScopeGroup.scale.set(sScale, sScale, sScale);
+    }
+  }
 
   // --------------------------------------------------------------------------
   // 4) Ventilated Quad-Rail / M-LOK Handguard + Angled Tactical Foregrip
@@ -1409,10 +1533,12 @@ export function createWeaponSystem(camera) {
   // --------------------------------------------------------------------------
 
   function triggerShot() {
-    // Recoil scaled smoothly for ADS vs Hip-fire (clamped for near-plane safety)
+    const isSniper = currentWeaponMode === 'sniper';
+    // Recoil scaled smoothly for ADS vs Hip-fire (heavier punch on Bolt-Action Sniper!)
     const hipWeight = 1 - adsFactor * 0.42;
-    recoilZ = Math.min(0.044, recoilZ + 0.032 * hipWeight);
-    recoilPitch = Math.min(0.11, recoilPitch + 0.056 * hipWeight);
+    const mult = isSniper ? 1.9 : 1.0;
+    recoilZ = Math.min(0.08, recoilZ + 0.032 * hipWeight * mult);
+    recoilPitch = Math.min(0.22, recoilPitch + 0.056 * hipWeight * mult);
     recoilYaw += (Math.random() - 0.5) * 0.016 * hipWeight;
     recoilRoll += (Math.random() - 0.5) * 0.034 * hipWeight;
 
@@ -1420,18 +1546,34 @@ export function createWeaponSystem(camera) {
     boltKick = 1.0;
 
     // Trigger layered starburst muzzle flash & dynamic light
-    muzzleFlashTimer = MUZZLE_FLASH_DURATION;
-    muzzleFlashGroup.visible = true;
+    muzzleFlashTimer = isSniper ? MUZZLE_FLASH_DURATION * 1.45 : MUZZLE_FLASH_DURATION;
+    muzzleFlashGroup.visible = !hiddenForScopeOverlay;
     muzzleFlashGroup.rotation.z = Math.random() * Math.PI * 2;
-    const flashScale = 0.85 + Math.random() * 0.38;
+    const flashScale = (isSniper ? 1.35 : 0.85) + Math.random() * 0.38;
     muzzleFlashGroup.scale.set(flashScale, flashScale, flashScale);
-    muzzleLight.intensity = 6.0;
+    muzzleLight.intensity = isSniper ? 8.5 : 6.0;
 
     // Eject spinning brass casing
     ejectShell();
 
-    // Play local M4 rifle crack
-    audio.gunshot(true);
+    // Play local M4 rifle or booming .338 AWM-X Sniper crack
+    if (isSniper) audio.sniperShot(true);
+    else audio.gunshot(true);
+  }
+
+  function setWeaponMode(mode) {
+    currentWeaponMode = mode === 'sniper' ? 'sniper' : 'ar';
+    applyWeaponVisuals();
+  }
+
+  function setScopeVisual(scopeId) {
+    currentScopeId = String(scopeId || 'ar_reddot');
+    applyWeaponVisuals();
+  }
+
+  function setScopedOverlayHidden(hide) {
+    hiddenForScopeOverlay = Boolean(hide);
+    weaponRig.visible = !hiddenForScopeOverlay;
   }
 
   function triggerKnife(isExecution = false) {
@@ -1698,6 +1840,9 @@ export function createWeaponSystem(camera) {
     startReloadSound,
     getMuzzleWorldPos,
     setVisible,
+    setWeaponMode,
+    setScopeVisual,
+    setScopedOverlayHidden,
     audio,
   };
 }

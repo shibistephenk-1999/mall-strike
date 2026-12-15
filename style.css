@@ -46,7 +46,7 @@ h1 span { color: var(--red); }
   background: rgba(239, 68, 68, 0.18); border: 1px solid rgba(239, 68, 68, 0.5); color: #fca5a5;
 }
 
-.profile-row { display: grid; grid-template-columns: 1.4fr 0.6fr 1.2fr; gap: 12px; margin-bottom: 16px; }
+.profile-row { display: grid; grid-template-columns: 1.4fr 0.6fr 1.2fr; gap: 10px; margin-bottom: 10px; }
 .field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--dim); font-weight: 600; }
 .field input[type="text"], .field input[type="password"], .mp-row input {
   padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
@@ -54,10 +54,10 @@ h1 span { color: var(--red); }
 }
 .field input[type="color"] { width: 100%; height: 38px; border: 1px solid var(--border); border-radius: 8px; background: transparent; cursor: pointer; }
 
-.mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .mode-box {
-  padding: 16px; border-radius: 12px; background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px;
+  padding: 13px; border-radius: 12px; background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px;
 }
 .mode-box.accent { border-color: rgba(0, 229, 255, 0.4); background: rgba(0, 229, 255, 0.06); }
 .mode-box.wide { grid-column: 1 / -1; }
@@ -474,4 +474,113 @@ kbd {
 
 .streak-slot.active .sk-state {
   color: #34d399;
+}
+
+/* ============================================================================
+   ONLY SNIPER MODE, SCOPE SELECTOR & FULL-SCREEN OPTICAL SCOPE LENS
+   ============================================================================ */
+.loadout-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.ffa-btn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.scope-hud-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #7dd3fc;
+  margin-bottom: 2px;
+}
+
+.scope-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 14;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(
+    circle closest-side at center,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0) 80%,
+    rgba(2, 6, 16, 0.92) 86%,
+    #020612 91%,
+    #020612 100%
+  );
+}
+
+.scope-overlay.acog-style {
+  background: radial-gradient(
+    circle closest-side at center,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0) 68%,
+    rgba(2, 6, 16, 0.72) 86%,
+    rgba(2, 6, 16, 0.94) 100%
+  );
+}
+
+.scope-lens {
+  position: relative;
+  width: min(84vh, 84vw);
+  height: min(84vh, 84vw);
+  border-radius: 50%;
+  box-shadow:
+    inset 0 0 42px rgba(0, 0, 0, 0.75),
+    0 0 0 120vmax #020612;
+}
+
+.scope-overlay.acog-style .scope-lens {
+  width: min(72vh, 72vw);
+  height: min(72vh, 72vw);
+  box-shadow:
+    inset 0 0 32px rgba(0, 0, 0, 0.55),
+    0 0 0 10px rgba(15, 23, 42, 0.9),
+    0 0 0 120vmax rgba(2, 6, 18, 0.78);
+}
+
+.scope-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.scope-mag-tag {
+  position: absolute;
+  top: 12%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: ui-monospace, 'Cascadia Code', monospace;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #38bdf8;
+  background: rgba(2, 6, 23, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.scope-range-tag {
+  position: absolute;
+  bottom: 13%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: ui-monospace, 'Cascadia Code', monospace;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #34d399;
+  background: rgba(2, 6, 23, 0.74);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  padding: 3px 10px;
+  border-radius: 999px;
 }
